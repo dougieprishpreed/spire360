@@ -28,8 +28,9 @@ installer in the [README](../README.md) instead.
 - About **20 GB free** for the first build (it ends at about 13 GB, the output folder about 1 GB of it), 8 GB of RAM
   or more, and an internet connection.
 - The game: the Slay the Spire 2 folder holding `SlayTheSpire2.pck`, wherever the user keeps it. Ask the user for it;
-  don't search the disk. Inside a VM, the user copies or shares that folder in. Version **v0.111.0** is the only one
-  tested (its `release_info.json` says so); with another, tell the user it's untested before going on.
+  don't search the disk. Inside a VM, the user copies or shares that folder in. Versions **v0.111.1** and v0.111.0
+  (the same game files) are the ones tested (its `release_info.json` says which); with another, such as the public
+  beta, tell the user it's untested before going on.
 
 ## 1. Get the source
 

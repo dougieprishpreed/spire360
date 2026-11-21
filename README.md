@@ -25,8 +25,8 @@ multiplayer, custom and daily runs.
 
 ## What you need
 
-- Slay the Spire 2 **v0.111.0**, installed on a Windows 10 or 11 PC (64-bit). It's the only version tested so far;
-  later game updates will get matching Spire360 updates.
+- Slay the Spire 2 **v0.111.1** (Steam's main branch), installed on a Windows 10 or 11 PC (64-bit). v0.111.0 works
+  the same; the public beta isn't supported. Later main-branch updates will get matching Spire360 updates.
 - An Xbox 360 that runs homebrew (such as with ABadAvatar), and a way to copy files to it (USB drive or FTP).
 - About **20 GB free** on the PC's drive you build on (the Windows drive holding the Spire360Setup folder, not the
   console's). The Spire360Setup folder ends up at about **14 GB**: the folder for the console, about **1 GB**, and
