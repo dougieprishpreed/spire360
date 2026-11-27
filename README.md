@@ -53,6 +53,22 @@ of the folder again, so copying an update onto the console never puts them back 
 
 Building on Linux or macOS instead: [docs/BUILD_LINUX_MAC.md](docs/BUILD_LINUX_MAC.md).
 
+### Without Setup: the build guide and 360convert.exe
+
+You can also build `default.xex` yourself and convert the game's files with **360convert.exe**:
+
+1. Build `default.xex` and `logic.dat` by [the build guide](docs/BUILD_LINUX_MAC.md), on Linux or in WSL on
+   Windows, adding `--xex-only` to its build command. Copy what it makes (`default.xex`, `logic.dat`, `licenses`,
+   `spire360.ini`) into a folder named `spire360`.
+2. Put `360convert.exe` (built on Windows by `python converter/build_360convert.py`:
+   [docs/DEVELOPING.md](docs/DEVELOPING.md#360convertexe)) in the folder that holds `spire360` and run it. Choose
+   `SlayTheSpire2.pck` in your Slay the Spire 2 folder when it asks. It converts the game's art, sound and text into
+   `spire360\spire` (about 1 GB), and makes the `spire360` folder if there isn't one. The first run downloads Godot
+   (about 60 MB), which renders the game's fonts. Your saves in the folder are left alone.
+
+Run 360convert.exe again after a game update. Windows may warn that it doesn't recognise the program (it isn't
+signed): choose *More info*, then *Run anyway*.
+
 ## Putting it on the console
 
 Copy the whole `spire360` folder to the console, for example to `Hdd1:\Games\spire360` or a USB drive's
