@@ -101,6 +101,13 @@ struct Xform2D {
 std::string format(const char* fmt, ...);
 void log_info(const char* fmt, ...);
 void log_warn(const char* fmt, ...);
+/* Diagnostics: the testing traces (music changes, loading holds, caches
+ * read ahead), logged only while they are on. On by default (the PC tools
+ * and their checks read them); the console's spire360.ini turns them on
+ * with diagnostics=1, off otherwise (a release's log). */
+void log_diag(const char* fmt, ...);
+void set_log_diagnostics(bool on);
+bool log_diagnostics();
 /* Where log lines go (one line, no newline); NULL: stderr. The console
  * apps send them to their log file. */
 typedef void (*LogSink)(const char* line);

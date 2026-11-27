@@ -3,7 +3,10 @@
 options), spire/pack.s3p and spire/data (the pack's localization), checked
 for FATX's 42-character names, and build.json (what it was made from).
 
-    python tools/install/stage.py --pack <converter output> --out <folder> (--xex <default.xex> | --keep-xex)
+    python tools/install/stage.py [--pack <converter output>] --out <folder> (--xex <default.xex> | --keep-xex)
+
+Without --pack only the XEX's part is staged (build_all.sh --xex-only: the
+game's files come from 360convert.exe).
 
 --keep-xex keeps the default.xex already in --out (the installer's assets
 only run: the same source, the game's files converted again). An existing
@@ -56,7 +59,7 @@ def git_commit():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pack", required=True, help="the converter's output (pack.s3p, data/)")
+    ap.add_argument("--pack", help="the converter's output (pack.s3p, data/); none: the XEX's part only")
     ap.add_argument("--out", required=True)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--xex")
@@ -86,13 +89,14 @@ def main():
     ini = os.path.join(a.out, "spire360.ini")
     if not os.path.exists(ini):
         shutil.copyfile(os.path.join(ROOT, "tools", "install", "spire360.ini"), ini)
-    copy_checked(os.path.join(a.pack, "pack.s3p"), os.path.join(a.out, "spire", "pack.s3p"))
     # the pack's own data (localization, the scenes' directory listing). The
     # player's saves (user) and the console's copies of them (session_start)
     # are never touched, nor taken from the pack's folder (a PC run's saves
     # can sit there)
-    src_data = os.path.join(a.pack, "data")
-    for name in os.listdir(src_data):
+    if a.pack:
+        copy_checked(os.path.join(a.pack, "pack.s3p"), os.path.join(a.out, "spire", "pack.s3p"))
+    src_data = os.path.join(a.pack, "data") if a.pack else None
+    for name in os.listdir(src_data) if src_data else []:
         if name in ("user", "session_start"):
             continue
         s, d = os.path.join(src_data, name), os.path.join(a.out, "spire", "data", name)

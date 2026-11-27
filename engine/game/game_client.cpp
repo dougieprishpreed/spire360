@@ -563,7 +563,7 @@ bool GameClient::act_black(double held) {
         }
         return true;
     }
-    log_info("act start: the black held %.0f ms after its decision%s", waited,
+    log_diag("act start: the black held %.0f ms after its decision%s", waited,
              busy ? " (still reading: shown at the limit)" : "");
     act_hold_at_ = -1;
     if (act_share_ >= 0) {

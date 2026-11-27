@@ -13,7 +13,9 @@
 # SPIRE_LOGIC_C. Output: $SPIRE_XSDK_BUILD (default
 # /opt/spire360-xsdk/output)/default.xex, with the licences it ships under
 # in licenses/. JOBS compilers at once (default 2; GCC takes ~1 GB on each
-# of the logic's large files).
+# of the logic's large files). SPIRE_RELEASE=1: a release build (the
+# testing traces off unless spire360.ini's diagnostics=1, no testing
+# cheats); otherwise a development build, its diagnostics on.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 : "${XSDK:?Set XSDK to the xenosworks/xsdk checkout}"
@@ -23,6 +25,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${SPIRE_XSDK_BUILD:-/opt/spire360-xsdk/output}"
 LOGIC="${SPIRE_LOGIC_C:-$ROOT/out/logic/c}"
 JOBS="${JOBS:-2}"
+RELEASE=OFF
+[ "${SPIRE_RELEASE:-0}" = 1 ] && RELEASE=ON
 mkdir -p "$OUT"
 if [ ! -f "$LOGIC/logic.h" ]; then
   echo "No translated logic in $LOGIC: run tools/build_logic.py first (or set SPIRE_LOGIC_C)" >&2
@@ -61,7 +65,7 @@ DATE="$(git -C "$ROOT" log -1 --format=%cI 2>/dev/null || true)"
 cmake -S "$ROOT/xsdk" -B "$OUT/cmake" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$XSDK/cmake/xsdk.cmake" -DXSDK_TOOLCHAIN="$XSDK_TOOLCHAIN" -DCMAKE_BUILD_TYPE=Release \
   -DVULKAN4XENON="$VULKAN4XENON" -DSPIRE_SHADERS="$OUT/shaders" -DSPIRE_LOGIC_C="$LOGIC" \
-  -DSPIRE_GIT_COMMIT="$COMMIT" -DSPIRE_GIT_DATE="$DATE"
+  -DSPIRE_GIT_COMMIT="$COMMIT" -DSPIRE_GIT_DATE="$DATE" -DSPIRE_RELEASE="$RELEASE"
 cmake --build "$OUT/cmake" -j"$JOBS"
 
 cp "$OUT/cmake/spire360.xex" "$OUT/default.xex"
@@ -72,4 +76,4 @@ cp "$XSDK/LICENSE" "$OUT/licenses/xsdk.txt"
 cp "$XSDK/THIRD_PARTY_NOTICES.md" "$OUT/licenses/xsdk-third-party.md"
 cp "$VULKAN4XENON/LICENSE" "$OUT/licenses/vulkan4xenon.txt"
 cp "$XSDK_TOOLCHAIN"/share/*-licenses/* "$OUT/licenses/" 2>/dev/null || true
-echo "Built $OUT/default.xex ($(stat -c %s "$OUT/default.xex") bytes, source $COMMIT)"
+echo "Built $OUT/default.xex ($(stat -c %s "$OUT/default.xex") bytes, source $COMMIT, $([ "$RELEASE" = ON ] && echo release || echo development) build)"

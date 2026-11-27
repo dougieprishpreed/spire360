@@ -13,7 +13,7 @@ import tempfile
 import numpy as np
 from PIL import Image
 
-from . import fonts, s3p, texture, variant
+from . import fonts, paths, s3p, texture, variant
 
 
 def resource_text(tr, root, res):
@@ -65,7 +65,7 @@ def resource_text(tr, root, res):
 class Baker:
     def __init__(self, godot, res):
         self.godot, self.res = godot, res
-        self.cache = Path(fonts.CACHE_DIR).parent / "procedural"
+        self.cache = paths.CACHE / "procedural"
         self.jobs = {}
 
     def prepare(self, tr, doc):
@@ -97,7 +97,7 @@ class Baker:
                 Path(work, "project.godot").write_text("config_version=5\n")
                 jobs = Path(work, "jobs.json")
                 jobs.write_text(json.dumps(pending), encoding="utf-8")
-                script = Path(__file__).resolve().parents[2] / "tools/godot/procedural_export.gd"
+                script = paths.ROOT / "tools/godot/procedural_export.gd"
                 result = subprocess.run([self.godot, "--headless", "--path", work, "--script", str(script),
                                          "--", str(jobs)], capture_output=True, text=True, timeout=600)
                 if result.returncode or any(not Path(j["output"]).is_file() for j in pending):

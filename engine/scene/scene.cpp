@@ -654,7 +654,7 @@ void SceneLibrary::warm_step(Canvas& canvas) {
     }
     if (warm_queue_.empty() && warm_first_.empty() && warm_reading_.empty()) {
         if (warm_clock_)
-            log_info("warm: %d files, %d textures in %.0f ms over %d frames", warm_files_, warm_textures_, warm_spent_,
+            log_diag("warm: %d files, %d textures in %.0f ms over %d frames", warm_files_, warm_textures_, warm_spent_,
                      warm_frames_);
         warm_files_ = warm_textures_ = warm_frames_ = 0;
         warm_spent_ = 0;

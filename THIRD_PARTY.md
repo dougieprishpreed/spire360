@@ -14,6 +14,7 @@
 | vgmstream | Optional external PC tool | ISC (its optional codec dependencies have their own licenses) | Independent audio conversion checks via `--vgmstream`; never on the console. |
 | NativeAOT-LLVM, .NET runtime | NuGet, linked into logic.wasm | MIT | Built on the player's PC. |
 | wasi-sdk / wasi-libc | linked into logic.wasm | Apache-2.0 WITH LLVM-exception, MIT, BSD | Built on the player's PC. |
+| 360convert.exe's bundle | `converter/build_360convert.py` | Python (PSF), numpy, Pillow, texture2ddecoder, etcpak, zstandard, soundfile (BSD/MIT-style); libsndfile and its mpg123 (LGPL-2.1, a separate DLL loaded at run time); PyInstaller's bootloader (GPL-2.0 with its bundling exception); FmodMetadata.exe with the .NET runtime (MIT) | The converter as one Windows executable; the build writes every bundled component's license text to `360convert-licenses.txt` beside it (also `360convert.exe --licenses`). Godot is downloaded on its first run, not bundled. No game file goes in. |
 
 Not included:
 

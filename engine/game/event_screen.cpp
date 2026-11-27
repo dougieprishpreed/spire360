@@ -605,7 +605,7 @@ void EventScreen::frame(double dt) {
         } else if (!banner_started_) {
             banner_started_ = true;
             banner_->modulate.a = 1;
-            log_info("ancient: the name banner as the room shows");
+            log_diag("ancient: the name banner as the room shows");
             banner_->offset[SIDE_TOP] = banner_->offset[SIDE_BOTTOM] = -200;
             tweens_.tween(&banner_->offset[SIDE_TOP], -100, 4.0f, TRANS_CIRC, EASE_OUT);
             tweens_.tween(&banner_->offset[SIDE_BOTTOM], -100, 4.0f, TRANS_CIRC, EASE_OUT);

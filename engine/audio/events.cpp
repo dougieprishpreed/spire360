@@ -787,7 +787,7 @@ struct AudioEvents::Impl {
         load_traced("bank", name, started);
         /* read and parsed under the lock, the mix waiting (AudioEvents::
          * preload is the way round it): which, and how long */
-        log_info("audio: bank %s read as a sound played (%.0f ms)", name.c_str(), clock_ms() - t0);
+        log_diag("audio: bank %s read as a sound played (%.0f ms)", name.c_str(), clock_ms() - t0);
         return bank;
     }
     Bank* bank_for(const std::string& path) {
@@ -964,7 +964,7 @@ void AudioEvents::warm_monsters(const std::vector<std::string>& ids, const std::
         const PackEntry* e = impl_->pack->find(samples[i].c_str());
         if (e) bytes += e->size;
     }
-    log_info("monster sounds held: %u events, %u files, %.1f MB", (unsigned)events.size(), (unsigned)samples.size(),
+    log_diag("monster sounds held: %u events, %u files, %.1f MB", (unsigned)events.size(), (unsigned)samples.size(),
              bytes / 1048576.0);
     AudioDecoder::set_held(*impl_->pack, samples);
 }

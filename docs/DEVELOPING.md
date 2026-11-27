@@ -25,7 +25,23 @@ tools/install/build_all.sh --game "<the Slay the Spire 2 folder>" --out <folder>
 It installs the system packages (with `sudo`), fetches and builds the toolchain, .NET, wasi-sdk and the Python
 packages under `--home` (default `~/spire360-build`), then converts the game's files, builds the logic and
 `default.xex`, and stages the folder (`tools/install/stage.py`). The Windows installer (`installer/`) runs the same
-script in a WSL instance of its own. Each step's log is in `<home>/logs`.
+script in a WSL instance of its own. Each step's log is in `<home>/logs`. `--xex-only` leaves out the conversion:
+`default.xex`, `logic.dat` and `spire360.ini` only, the game's files coming from `360convert.exe`.
+
+Its `default.xex` is a **release build**: the testing traces off unless `spire360.ini` turns them on (`diagnostics=1`)
+and no testing cheats. `tools/xsdk/build.sh` makes one with `SPIRE_RELEASE=1`; without it, a development build, its
+diagnostics on.
+
+## 360convert.exe
+
+`converter/convert360.py` is the converter as one Windows program for players: run in the folder that holds (or is to
+hold) `spire360`, it asks for `SlayTheSpire2.pck` with a file dialog (or takes its path as an argument), converts it,
+and stages `spire360\spire` (and `spire360.ini` when there is none), leaving the saves alone. It downloads Godot
+4.5.1 on its first run, into `%LOCALAPPDATA%\Spire360\360convert` where its work goes.
+`python converter/build_360convert.py` builds it on Windows (Python 3.10+, the .NET 10 SDK): a virtual environment
+of its own with the converter's packages and PyInstaller, `tools/fmod_metadata` published as a self-contained
+`FmodMetadata.exe`, into `out/release/360convert.exe` with `360convert-licenses.txt` beside it. The game's MP3 sounds
+are decoded with libsndfile there (the same samples as ffmpeg's).
 
 ## Each step by hand
 
@@ -59,10 +75,12 @@ spire360\spire\data\...
 ## Options and logs
 
 `spire360.ini` beside the XEX (the staged one is `tools/install/spire360.ini`): `trace_loads` and `profile` for
-performance work, `workers`, `fps`, and `invincible` and `godmode` for testing. Without the file every option is
-off.
+performance work, `diagnostics` for the testing traces (every 10 s the frame, texture, sound and memory summaries,
+each answer's time, the music's changes, the loading holds; Back + X steps through the canvas groups' debug views and
+Back + RB logs the next frame's draws), `workers`, `fps`, and `invincible` and `godmode` for testing (not in the staged
+file). Without the file every option is off: a release's log.
 
-Each start writes `spire360.txt` (start-up, every decision and how long it took, slow frames, memory, sound) and
+Each start writes `spire360.txt` (start-up, every decision and how long it took, long frames, memory, sound) and
 `spire360_logic.txt` (the logic's own output and the commands it was sent), and copies the saves it started from
 to `spire\data\session_start`. With those, a session can be replayed on the PC exactly as it was played
 (`spire_play --commands`).

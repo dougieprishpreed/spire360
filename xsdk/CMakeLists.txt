@@ -71,6 +71,13 @@ set_source_files_properties("${ROOT}/xsdk/big_alloc.c" PROPERTIES COMPILE_OPTION
 if(SPIRE_GIT_COMMIT)
     target_compile_definitions(spire360 PRIVATE SPIRE_GIT_COMMIT="${SPIRE_GIT_COMMIT}" SPIRE_GIT_DATE="${SPIRE_GIT_DATE}")
 endif()
+# A release build (tools/xsdk/build.sh with SPIRE_RELEASE=1): the testing
+# traces off unless spire360.ini turns them on, no testing cheats
+option(SPIRE_RELEASE "A release build: diagnostics off by default, no testing cheats" OFF)
+if(SPIRE_RELEASE)
+    # main.cpp alone reads it: the engine's files need not compile again
+    set_property(SOURCE "${ROOT}/xsdk/main.cpp" APPEND PROPERTY COMPILE_DEFINITIONS SPIRE_RELEASE=1)
+endif()
 
 target_link_libraries(spire360 PRIVATE spire_logic "${VULKAN4XENON}/build/libvulkan4xenon.a")
 set_property(TARGET spire360 APPEND PROPERTY LINK_DEPENDS "${VULKAN4XENON}/build/libvulkan4xenon.a")

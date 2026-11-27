@@ -29,7 +29,7 @@ import zipfile
 import numpy as np
 from PIL import Image
 
-from . import s3p, texture
+from . import paths, s3p, texture
 
 DEFAULT_FONT_NAME = "godot/OpenSans_SemiBold.ttf"
 GODOT_VERSION = "4.5.1"
@@ -39,8 +39,8 @@ GODOT_URLS = {
     "linux": f"https://github.com/godotengine/godot/releases/download/{GODOT_VERSION}-stable/"
              f"Godot_v{GODOT_VERSION}-stable_linux.x86_64.zip",
 }
-SCRIPT = os.path.join(os.path.dirname(__file__), "..", "..", "tools", "godot", "font_export.gd")
-CACHE_DIR = os.path.join(os.path.dirname(__file__), "..", ".cache", "godot")
+SCRIPT = str(paths.ROOT / "tools" / "godot" / "font_export.gd")
+CACHE_DIR = str(paths.CACHE / "godot")
 
 
 def find_godot(explicit=None):

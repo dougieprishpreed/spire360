@@ -15,9 +15,10 @@ import subprocess
 
 from . import s3p
 from . import audio_events
+from . import paths
 
-ROOT = Path(__file__).resolve().parents[2]
-CACHE = ROOT / 'converter/.cache/audio'
+ROOT = paths.ROOT
+CACHE = paths.CACHE / 'audio'
 RATES = (4000, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000)
 
 
@@ -199,14 +200,21 @@ class Baker:
                 continue
             dest.write_bytes(raw)
         metadata_path = folder / 'metadata.json'
-        tool = ROOT / 'out/tools/fmod_metadata/FmodMetadata.dll'
-        sources = ROOT / 'tools/fmod_metadata'
-        if not tool.exists() or any(p.stat().st_mtime > tool.stat().st_mtime
-                                   for p in sources.iterdir() if p.suffix in ('.cs', '.csproj')):
-            subprocess.run(['dotnet', 'build', str(sources / 'FmodMetadata.csproj'), '-c', 'Release',
-                            '-o', str(tool.parent), '--nologo', '--disable-build-servers'], check=True)
+        # FmodMetadata published as an executable of its own (360convert.exe
+        # carries one), else built from tools/fmod_metadata and run on .NET
+        published = os.environ.get('SPIRE_FMOD_METADATA')
+        if published:
+            run_tool = [published]
+        else:
+            tool = ROOT / 'out/tools/fmod_metadata/FmodMetadata.dll'
+            sources = ROOT / 'tools/fmod_metadata'
+            if not tool.exists() or any(p.stat().st_mtime > tool.stat().st_mtime
+                                       for p in sources.iterdir() if p.suffix in ('.cs', '.csproj')):
+                subprocess.run(['dotnet', 'build', str(sources / 'FmodMetadata.csproj'), '-c', 'Release',
+                                '-o', str(tool.parent), '--nologo', '--disable-build-servers'], check=True)
+            run_tool = ['dotnet', str(tool)]
         if not metadata_path.exists():
-            subprocess.run(['dotnet', str(tool), str(bank_folder), str(metadata_path)], check=True)
+            subprocess.run(run_tool + [str(bank_folder), str(metadata_path)], check=True)
         metadata = json.loads(metadata_path.read_text(encoding='utf-8'))
         if metadata.get('version') != 1:
             raise ValueError('unsupported audio metadata version')
@@ -227,7 +235,7 @@ class Baker:
                     fsb_path.write_bytes(fsb)
                 exports = sample_folder / 'files.json'
                 if not exports.exists():
-                    subprocess.run(['dotnet', str(tool), '--fsb', str(fsb_path), str(sample_folder)], check=True)
+                    subprocess.run(run_tool + ['--fsb', str(fsb_path), str(sample_folder)], check=True)
                 exported = {item['index']: sample_folder / item['file']
                             for item in json.loads(exports.read_text(encoding='utf-8'))}
                 resources = [(guid, n['data']) for guid, n in graph['wavEntries'].items()
@@ -276,10 +284,32 @@ def stream_payload(resource):
 
     Bank music keeps its original compressed packets. These short imported
     streams are small; normalized WAV also avoids an MP3 runtime on Xenon.
+    libsndfile (the soundfile package) when it is installed, else ffmpeg:
+    the game's 50 decode to the same samples (lengths and alignment equal,
+    values within 1 of 32768).
     """
     props = resource['props']
     raw = props.get('data') or b''
     if resource['type'] == 'AudioStreamMP3':
+        try:
+            import soundfile
+        except ImportError:
+            soundfile = None
+        if soundfile is not None:
+            folder = CACHE / 'streams' / hashlib.sha256(raw + b'PCM16 WAV libsndfile 1').hexdigest()
+            wav = folder / 'audio.wav'
+            if not wav.exists():
+                import io
+                pcm, rate = soundfile.read(io.BytesIO(raw), dtype='int16', always_2d=True)
+                channels = pcm.shape[1]
+                body = pcm.astype('<i2').tobytes()
+                folder.mkdir(parents=True, exist_ok=True)
+                temp = folder / 'audio.tmp.wav'
+                temp.write_bytes(struct.pack('<4sI4s4sIHHIIHH4sI', b'RIFF', len(body) + 36, b'WAVE', b'fmt ', 16, 1,
+                                             channels, rate, rate * channels * 2, channels * 2, 16, b'data',
+                                             len(body)) + body)
+                temp.replace(wav)
+            return wav.read_bytes()
         decoder = shutil.which('ffmpeg')
         if not decoder:
             raise RuntimeError('ffmpeg is required to convert temporary MP3 sounds')

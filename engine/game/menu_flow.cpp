@@ -138,7 +138,7 @@ void MenuFlow::release_run(bool warm_scenes) {
     lib_->release_run(warm_scenes);
     if (lib_->audio()) lib_->audio()->release_run();
     SceneLibrary::MemoryStats now = lib_->memory_stats();
-    log_info("run end: skeletons %.1f -> %.1f MB, parsed scenes %.1f -> %.1f MB, the sounds kept let go%s",
+    log_diag("run end: skeletons %.1f -> %.1f MB, parsed scenes %.1f -> %.1f MB, the sounds kept let go%s",
              was.skeleton_bytes / 1048576.0, now.skeleton_bytes / 1048576.0, was.scene_bytes / 1048576.0,
              now.scene_bytes / 1048576.0, menus_warmed_ ? "" : "; the menus read again");
     if (!menus_warmed_) {
@@ -652,7 +652,7 @@ bool MenuFlow::update(const PadState& in) {
         bool busy = game_->warming() || game_->music_reading();
         double held = clock_ms() - embark_black_at_;
         if (busy && ++embark_wait_ < EMBARK_WAIT_FRAMES && held < EMBARK_WAIT_MS) return !quit_;
-        log_info("run start: the black held %.0f ms after the first screen came%s", held,
+        log_diag("run start: the black held %.0f ms after the first screen came%s", held,
                  busy ? " (still reading: shown at the limit)" : "");
     }
     if (starting_ && game_->decision_count() != decisions_seen_ && !game_->embark_wiping()) {

@@ -12,6 +12,8 @@
 #                   (default $SPIRE_HOME, else ~/spire360-build)
 #   --assets-only   convert the game's files and place them beside the
 #                   default.xex already in --out (the XEX of the same source)
+#   --xex-only      default.xex and logic.dat (and spire360.ini) only: the
+#                   game's art, sound and text come from 360convert.exe
 #   --jobs N        compilers and workers at once (default 2, so the PC stays
 #                   usable; each compiler takes about 1 GB, so no more than
 #                   the memory holds)
@@ -36,6 +38,7 @@ GAME=""
 OUT=""
 HOME_DIR="${SPIRE_HOME:-$HOME/spire360-build}"
 ASSETS_ONLY=0
+XEX_ONLY=0
 PACKAGES=1
 JOBS=""
 
@@ -45,9 +48,10 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --home) HOME_DIR="$2"; shift 2 ;;
     --assets-only) ASSETS_ONLY=1; shift ;;
+    --xex-only) XEX_ONLY=1; shift ;;
     --jobs) JOBS="$2"; shift 2 ;;
     --no-packages) PACKAGES=0; shift ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -91,6 +95,9 @@ export PATH="$DOTNET_ROOT:$TOOLS/venv/bin:$PATH"
 
 if [ "$ASSETS_ONLY" = 1 ]; then
   STAGES="python pack stage"
+elif [ "$XEX_ONLY" = 1 ]; then
+  STAGES="packages sources toolchain glslang python dotnet wasi logic xex stage"
+  [ "$PACKAGES" = 1 ] || STAGES="${STAGES#packages }"
 else
   STAGES="packages sources toolchain glslang python dotnet wasi pack logic xex stage"
   [ "$PACKAGES" = 1 ] || STAGES="${STAGES#packages }"
@@ -229,12 +236,15 @@ stage_logic() {
 }
 
 stage_xex() {
-  XSDK="$SRC/xsdk" VULKAN4XENON="$SRC/vulkan4xenon" GLSLANG="$TC/bin/glslang" XSDK_TOOLCHAIN="$TC" \
+  # a release build: the testing traces off (spire360.ini's diagnostics=1
+  # turns them on for a bug report)
+  SPIRE_RELEASE=1 XSDK="$SRC/xsdk" VULKAN4XENON="$SRC/vulkan4xenon" GLSLANG="$TC/bin/glslang" XSDK_TOOLCHAIN="$TC" \
     SPIRE_XSDK_BUILD="$HOME_DIR/xex" JOBS="$JOBS" bash "$ROOT/tools/xsdk/build.sh"
 }
 
 stage_stage() {
-  local args=(--pack "$WORK/pack" --out "$OUT")
+  local args=(--out "$OUT")
+  [ "$XEX_ONLY" = 1 ] || args+=(--pack "$WORK/pack")
   [ "$ASSETS_ONLY" = 1 ] && args+=(--keep-xex) || args+=(--xex "$HOME_DIR/xex/default.xex")
   python "$ROOT/tools/install/stage.py" "${args[@]}"
 }

@@ -168,14 +168,14 @@ void GameAudio::music(const std::string& path) {
      * started over as the rewards' first was taken, rp104); one that did not
      * start is tried again. */
     if (track_ == path && (music_id_ || path.empty())) return;
-    log_info("music: %s%s", path.empty() ? "(none)" : path.c_str(), track_ == path && !path.empty() ? " (again)" : "");
+    log_diag("music: %s%s", path.empty() ? "(none)" : path.c_str(), track_ == path && !path.empty() ? " (again)" : "");
     events_.stop(music_id_, 0.4); track_ = path; music_id_ = path.empty() ? 0 : events_.play(path);
     events_.set_logged(music_id_);
 }
 void GameAudio::ambience(const std::string& path) {
     /* as music(): the same ambience is not started over once it ended */
     if (ambience_ == path && (ambience_id_ || path.empty())) return;
-    log_info("ambience: %s%s", path.empty() ? "(none)" : path.c_str(),
+    log_diag("ambience: %s%s", path.empty() ? "(none)" : path.c_str(),
              ambience_ == path && !path.empty() ? " (again)" : "");
     events_.stop(ambience_id_, 0.5); ambience_ = path; ambience_id_ = path.empty() ? 0 : events_.play(path);
 }
@@ -253,7 +253,7 @@ void GameAudio::cue(const Json& cue) {
              * death's animation and a second late (ShowRewards' wait),
              * then the transition's own bars (rp111) */
             if (expected_progress_ >= 0 && expected_progress_ != context_progress_) {
-                log_info("music progress: %d (the combat's end)", expected_progress_);
+                log_diag("music progress: %d (the combat's end)", expected_progress_);
                 events_.global_parameter("Progress", (float)expected_progress_);
                 context_progress_ = expected_progress_;
             }
@@ -362,7 +362,7 @@ void GameAudio::pin_music(const Json& a) {
         events_.samples_of(boss_music_, samples);
     }
     AudioDecoder::set_pinned(*pack_, samples);
-    log_info("music kept: %u files (%s)", (unsigned)samples.size(), key.c_str());
+    log_diag("music kept: %u files (%s)", (unsigned)samples.size(), key.c_str());
 }
 
 /* The run's end (its game over, Save and Quit): its music kept no longer,
@@ -452,7 +452,7 @@ void GameAudio::decision(const Json& d) {
      * Keep TriggerEliteSecondPhase's Progress=8 until the combat ends. */
     int progress = a["progress"].i();
     if (progress != context_progress_) {
-        log_info("music progress: %d (%s)", progress, d["context"]["room_type"].str().c_str());
+        log_diag("music progress: %d (%s)", progress, d["context"]["room_type"].str().c_str());
         events_.global_parameter("Progress", (float)progress);
         context_progress_ = progress;
     }
@@ -486,7 +486,7 @@ void GameAudio::update(double dt) {
     /* the music's changes the mix made (its thread writes no log) */
     std::vector<std::string> notes;
     events_.take_notes(notes);
-    for (size_t i = 0; i < notes.size(); ++i) log_info("%s", notes[i].c_str());
+    for (size_t i = 0; i < notes.size(); ++i) log_diag("%s", notes[i].c_str());
     if (thread_.started()) return;
     GameLock lock(this);
     float samples[512];

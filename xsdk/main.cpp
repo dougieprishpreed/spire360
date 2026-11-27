@@ -137,9 +137,26 @@ static std::string ini_word(const std::string& s) {
  *                  default; 0 runs it on the frame loop's thread)
  *   fps=N          60 or 30: that frame rate always; 0 (the default) 60
  *                  while the frames fit, else a steady 30 (pace_frame)
+ *   diagnostics=1  the testing traces: every 600 frames the frame, texture,
+ *                  audio and heap summaries, each answer's time, the music's
+ *                  changes and the loading holds (log_diag); Back + X steps
+ *                  through the canvas groups' debug views, Back + RB logs
+ *                  the next frame's draws with its screenshot. Off (a
+ *                  release's log): start-up, decisions, long frames,
+ *                  silences, the memory valve, warnings and errors. On by
+ *                  default in a development build, off in a release build
+ *                  (SPIRE_RELEASE)
  * The first two reach the logic as its environment (logic/Spire.Logic/
- * DebugOptions.cs). No file: all off. */
-static bool g_trace_loads = false, g_profile = false;
+ * DebugOptions.cs), in a development build only. No file: the defaults
+ * (all off but a development build's diagnostics). */
+/* A release build (SPIRE_RELEASE): diagnostics off unless the ini turns
+ * them on, and no testing cheats; a development build's are on. */
+#if defined(SPIRE_RELEASE)
+static const bool RELEASE = true;
+#else
+static const bool RELEASE = false;
+#endif
+static bool g_trace_loads = false, g_profile = false, g_diagnostics = !RELEASE;
 static int g_workers = 3, g_fps = 0;
 static void read_ini(const char* path, std::vector<std::string>& env) {
     FILE* f = fopen(path, "rb");
@@ -153,14 +170,16 @@ static void read_ini(const char* path, std::vector<std::string>& env) {
         if (eq == std::string::npos) continue;
         std::string key = ini_word(s.substr(0, eq)), val = ini_word(s.substr(eq + 1));
         bool on = val == "1" || val == "on" || val == "true" || val == "yes";
-        if (key == "invincible") {
+        if (!RELEASE && key == "invincible") {
             if (on) env.push_back("SPIRE_INVINCIBLE=1");
-        } else if (key == "godmode") {
+        } else if (!RELEASE && key == "godmode") {
             if (on) env.push_back("SPIRE_GODMODE=1");
         } else if (key == "trace_loads") {
             g_trace_loads = on;
         } else if (key == "profile") {
             g_profile = on;
+        } else if (key == "diagnostics") {
+            g_diagnostics = on;
         } else if (key == "workers") {
             g_workers = atoi(val.c_str());
             logf("spire360.ini: workers %d", g_workers);
@@ -296,7 +315,7 @@ public:
     virtual bool poll(std::string& line) {
         if (!SrtLink::poll(line)) return false;
         if (pending_ && !line.empty() && line[0] == '{') {
-            logf("logic response: %.0f ms, %u bytes", now_ms() - sent_at_, (unsigned)line.size());
+            if (g_diagnostics) logf("logic response: %.0f ms, %u bytes", now_ms() - sent_at_, (unsigned)line.size());
             pending_ = false;
         }
         return true;
@@ -419,9 +438,10 @@ int main() {
     g_log_io_lock = new Mutex();
     set_log_sink(engine_log);
 #if defined(SPIRE_GIT_COMMIT)
-    logf("spire360 starting (xSDK build, source %s of %s)", SPIRE_GIT_COMMIT, SPIRE_GIT_DATE);
+    logf("spire360 starting (xSDK %s build, source %s of %s)", RELEASE ? "release" : "development", SPIRE_GIT_COMMIT,
+         SPIRE_GIT_DATE);
 #else
-    logf("spire360 starting (xSDK build)");
+    logf("spire360 starting (xSDK %s build)", RELEASE ? "release" : "development");
 #endif
     double started = now_ms();
     VkRenderer* renderer = VkRenderer::create();
@@ -442,6 +462,8 @@ int main() {
     log_memory("at start");
     std::vector<std::string> debug_env;
     read_ini("game:/spire360.ini", debug_env);
+    set_log_diagnostics(g_diagnostics);
+    if (!RELEASE || g_diagnostics) logf("diagnostics %s", g_diagnostics ? "on" : "off");
     renderer->set_gamma(DISPLAY_GAMMA, false);
     renderer->set_timing(g_profile);
     std::vector<const char*> debug_ptrs;
@@ -588,14 +610,15 @@ int main() {
         prev = held;
         if ((held & PadState::BACK) && (held & PadState::START)) break;
         if (pad.pressed & PadState::BACK) flush_log();
-        if ((held & PadState::BACK) && (pad.pressed & PadState::X)) {
+        if (g_diagnostics && (held & PadState::BACK) && (pad.pressed & PadState::X)) {
             renderer->set_group_debug((renderer->group_debug() + 1) % VkRenderer::GROUP_DEBUG_MODES);
             pad.pressed &= ~PadState::X;
         }
-        /* Back + RB: the next frame's draws into the log, and a screenshot */
+        /* Back + RB: a screenshot (with diagnostics, the next frame's draws
+         * into the log too) */
         bool dumped = false;
         if ((held & PadState::BACK) && (pad.pressed & PadState::RB)) {
-            canvas->dump_next_frame();
+            if (g_diagnostics) canvas->dump_next_frame();
             dumped = true;
             pad.pressed &= ~PadState::RB;
         }
@@ -773,21 +796,21 @@ int main() {
         if (++frames == 600) {
             unsigned free_mb = free_memory_mb();
             if (free_mb < least_free) least_free = free_mb;
-            logf("per frame: %.2f ms update, %.2f ms process + layout, %.2f ms draw, %.2f ms present; %ld draw calls; "
+            if (g_diagnostics) logf("per frame: %.2f ms update, %.2f ms process + layout, %.2f ms draw, %.2f ms present; %ld draw calls; "
                  "worst %.1f ms, %d of %d over 16.7 ms, %d paced at 30 fps; memory %u MB free, logic %u MB",
                  acc_update / frames, acc_ms / frames, acc_draw / frames, acc_present / frames, renderer->draw_calls(),
                  worst, slow, frames, paced30, free_mb, spire_logic_memory_kb() / 1024);
             Canvas::TextureStats ts = canvas->take_texture_stats();
-            logf("textures: %u held, %.1f MB (peak %.1f MB of %.0f), %u created, %u evicted, "
+            if (g_diagnostics) logf("textures: %u held, %.1f MB (peak %.1f MB of %.0f), %u created, %u evicted, "
                  "%u frames over the budget (%u by their own)",
                  (unsigned)canvas->texture_count(), canvas->texture_bytes() / 1048576.0, ts.peak_bytes / 1048576.0,
                  canvas->texture_budget() / 1048576.0, ts.created, ts.evicted, ts.over_frames, ts.starved);
-            logf("process + layout: %.2f ms process, %.2f ms layout", acc_process / frames, acc_layout / frames);
+            if (g_diagnostics) logf("process + layout: %.2f ms process, %.2f ms layout", acc_process / frames, acc_layout / frames);
             double mix_worst, mix_average;
             int mixes;
             audio.mix_times(&mix_worst, &mix_average, &mixes);
             AudioDecoder::LoadStats loads = AudioDecoder::load_stats();
-            if (audio.output_stats(&as))
+            if (g_diagnostics && audio.output_stats(&as))
                 logf("audio: %u frames of silence in all, fewest queued %u of %u; mix %.2f ms a frame of 5.3 (worst %.2f, "
                      "%d frames); %d sounds read (%.1f MB, the longest waited %.0f ms: %.0f for the loader, %.0f "
                      "reading, %s), %.1f MB kept, %d music decoders set up ahead (%d taken)",
@@ -796,12 +819,12 @@ int main() {
                      loads.longest && *loads.longest ? loads.longest + (strrchr(loads.longest, '/') ? strrchr(loads.longest, '/') - loads.longest + 1 : 0) : "-",
                      loads.kept / 1048576.0, loads.prepared, loads.prepared_taken);
             /* a sound that waited for the loader: what the loader did meanwhile */
-            if (loads.longest_queue_ms > 100)
+            if (g_diagnostics && loads.longest_queue_ms > 100)
                 logf("  while it waited, the loader: %.0f ms decoding short sounds, %.0f reading them, %.0f opening "
                      "decoders, %.0f reading music",
                      loads.longest_busy[0], loads.longest_busy[1], loads.longest_busy[2], loads.longest_busy[3]);
             SceneLibrary::MemoryStats ms = lib->memory_stats();
-            logf("heap: %.1f MB in use of %.1f MB held, big blocks %.1f MB; parsed scenes %.1f MB (%u files; "
+            if (g_diagnostics) logf("heap: %.1f MB in use of %.1f MB held, big blocks %.1f MB; parsed scenes %.1f MB (%u files; "
                  "%.1f MB the warm-up's alone, %u let go), "
                  "skeletons %.1f MB (%u, %u in use, %u let go), particle preprocesses kept %.1f MB",
                  heap_in_use() / 1048576.0, heap_held() / 1048576.0, spire_big_bytes() / 1048576.0,

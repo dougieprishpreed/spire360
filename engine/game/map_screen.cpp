@@ -955,7 +955,7 @@ void MapScreen::begin_travel(int col, int row) {
 void MapScreen::room_shown() {
     if (!reveal_wait_) return;
     reveal_wait_ = false;
-    log_info("map: the act's opening as its room shows");
+    log_diag("map: the act's opening as its room shows");
 }
 
 void MapScreen::frame(double dt) {

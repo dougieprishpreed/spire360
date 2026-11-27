@@ -522,6 +522,19 @@ void log_warn(const char* fmt, ...) {
     va_end(ap);
 }
 
+static bool g_log_diagnostics = true;
+
+void set_log_diagnostics(bool on) { g_log_diagnostics = on; }
+bool log_diagnostics() { return g_log_diagnostics; }
+
+void log_diag(const char* fmt, ...) {
+    if (!g_log_diagnostics) return;
+    va_list ap;
+    va_start(ap, fmt);
+    log_line("", fmt, ap);
+    va_end(ap);
+}
+
 static LoadClock g_load_clock = NULL;
 static bool g_hold = false;
 /* held loads (set_load_trace's hold): made with the first call, before
