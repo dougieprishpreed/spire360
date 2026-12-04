@@ -59,6 +59,12 @@ int spire_logic_start(const char* root, const char* const* extra, int extra_coun
     return srt_guest_start(run_start, &instance, (size_t)16 * 1024 * 1024, 2) != 0 ? 2 : 0;
 }
 
+/* The logic's log lines held in memory on the console (srt_plat.h): the
+ * title's log writer writes them with its own when the game is quiet. */
+void spire_logic_log_flush(void) { srt_plat_log_flush(); }
+int spire_logic_log_flush_try(void) { return srt_plat_log_flush_try(); }
+unsigned spire_logic_log_held(void) { return (unsigned)srt_plat_log_held(); }
+
 /* The logic's linear memory (committed as it grows, never given back), in
  * KB. */
 unsigned spire_logic_memory_kb(void) {

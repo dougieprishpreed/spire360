@@ -22,7 +22,11 @@
 #include <string.h>
 #include <time.h>
 
+#include <stdint.h>
+
 #include <xsdk/kernel.h>
+#include <xsdk/log.h>
+#include <xsdk/thread.h>
 
 #include "../engine/core/heap.h"
 #include "../engine/core/pack.h"
@@ -43,6 +47,9 @@
 
 extern "C" int spire_logic_start(const char* root, const char* const* extra, int extra_count);
 extern "C" unsigned spire_logic_memory_kb(void);
+extern "C" void spire_logic_log_flush(void);
+extern "C" int spire_logic_log_flush_try(void);
+extern "C" unsigned spire_logic_log_held(void);
 
 using namespace spire;
 
@@ -52,14 +59,24 @@ static bool g_log_started = false;
 /* The log goes to the USB drive from a thread of its own (log_writer): a
  * line written from the frame loop waited for the drive, each one a write
  * and the file's growth, and longer behind the logic's saves (the hitch
- * at each save). The frame loop queues its lines; the writer takes them
- * every 50 ms, so a hung frame loop still leaves its last lines. Before
- * the writer starts, and in flush_log (Back, the exit), the caller writes
- * them itself. */
+ * at each save). The frame loop queues its lines, and the logic holds its
+ * own (spire360_logic.txt, srt_plat.h). They are held during play, as the
+ * other xSDK ports do: the drive serves one request at a time, and a write
+ * queued ahead of a room's textures and sounds is a hitch (the logic wrote
+ * each line, flushed, as its decisions came: 1,486 lines in rp117's session,
+ * the next room loading meanwhile). The writer writes both once no frame has
+ * ended for 500 ms (a load's long frame; a hung frame loop still leaves its
+ * last lines), when 512 KB are held, every 30 s while no decision is on its
+ * way (the player choosing), every 2 minutes whatever happens (a logic that
+ * never answers), and flush_log at Back, the logic's end and the exit. Before the writer starts the caller writes them itself. */
 static Mutex* g_log_lock = NULL;    /* the queue (made at the start of main) */
 static Mutex* g_log_io_lock = NULL; /* the file */
 static std::string g_log_queue;
 static volatile bool g_log_writer = false, g_log_stop = false;
+/* the frame loop's: when its last frame ended, when a decision was last on
+ * its way (ms, now_ms) */
+static volatile double g_frame_end_ms = 0, g_busy_ms = 0;
+static double now_ms();
 
 static void write_log_lines(const std::string& lines) {
     ScopedLock io(*g_log_io_lock);
@@ -84,12 +101,28 @@ static void flush_log() {
         lines.swap(g_log_queue);
     }
     if (!lines.empty()) write_log_lines(lines);
+    spire_logic_log_flush();
 }
 
 static void log_writer_main(void*) {
+    static const double STOPPED_MS = 500, EVERY_MS = 30000, CHOOSING_MS = 1000, ALWAYS_MS = 120000;
+    static const size_t HELD_MAX = 512 * 1024;
+    double written = now_ms();
     while (!g_log_stop) {
         sleep_ms(50);
-        flush_log();
+        size_t held;
+        {
+            ScopedLock lock(*g_log_lock);
+            held = g_log_queue.size();
+        }
+        held += spire_logic_log_held();
+        if (!held) continue;
+        double now = now_ms();
+        if (now - g_frame_end_ms >= STOPPED_MS || held >= HELD_MAX || now - written >= ALWAYS_MS ||
+            (now - written >= EVERY_MS && now - g_busy_ms >= CHOOSING_MS)) {
+            flush_log();
+            written = now;
+        }
     }
 }
 
@@ -302,6 +335,111 @@ static void watchdog_main(void*) {
     }
 }
 
+/* CPU faults (rp118). xsdk catches none: a fault went back to the dashboard
+ * or froze the console, and the log just stopped. As forever360
+ * (console-verified), isaac360 and crab360 do: RtlSetVectoredExceptionHandler
+ * (xboxkrnl ordinal 0x36D), given the handler as both arguments, has the
+ * kernel call it on the faulting thread with its first argument pointing to
+ * { record, context }: the record is Windows' EXCEPTION_RECORD, the context
+ * holds IAR at 0x08, LR at 0x0C and r0-r31 as doublewords from 0x18. Only a
+ * fault in the title's own code is taken (the kernel and XAM raise and take
+ * exceptions of their own, and ending the title inside a kernel call can stop
+ * the console): one report to xsdk's default.log and spire360.txt (after the
+ * lines held so far, when no other thread holds their locks), the logic's
+ * held lines, then back to the dashboard. Integer formats only (newlib's
+ * float formatting allocates). The build's link map names the addresses
+ * (tools/xsdk/build.sh keeps spire360.map beside default.xex). */
+static volatile unsigned g_in_fault = 0;
+static char g_fault_text[4096];
+static size_t g_fault_len = 0;
+
+static unsigned fault_rd32(unsigned a) { return *(volatile const unsigned*)(uintptr_t)a; }
+static unsigned fault_gpr(unsigned ctx, unsigned r) { return fault_rd32(ctx + 0x18 + 8 * r + 4); }
+static bool fault_code(unsigned code) {
+    switch (code) {
+    case 0xC0000005u: case 0xC000001Du: case 0xC0000096u: case 0x80000002u: case 0x80000001u:
+    case 0xC0000094u: case 0xC0000095u: case 0xC00000FDu: case 0xC0000025u: case 0xC0000026u:
+        return true;
+    default:
+        return code >= 0xC000008Cu && code <= 0xC0000093u; /* floating point */
+    }
+}
+static bool title_code(unsigned iar) { return iar < 0x80000000u || iar >= 0x82000000u; }
+
+static void fault_line(const char* fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
+    va_end(ap);
+    buf[sizeof(buf) - 1] = 0;
+    xsdk_log_write("%s", buf);
+    size_t n = strlen(buf);
+    if (g_fault_len + n + 1 < sizeof(g_fault_text)) {
+        memcpy(g_fault_text + g_fault_len, buf, n);
+        g_fault_len += n;
+        g_fault_text[g_fault_len++] = '\n';
+    }
+}
+
+static void fault_write_logs() {
+    bool queue = g_log_lock && g_log_lock->try_lock();
+    bool io = g_log_io_lock && g_log_io_lock->try_lock();
+    FILE* f = io && g_log_file ? g_log_file : fopen("game:/spire360.txt", "ab");
+    if (f) {
+        if (queue && !g_log_queue.empty()) fwrite(g_log_queue.data(), 1, g_log_queue.size(), f);
+        fwrite(g_fault_text, 1, g_fault_len, f);
+        fflush(f);
+    }
+    if (queue) g_log_lock->unlock();
+    if (io) g_log_io_lock->unlock();
+    spire_logic_log_flush_try();
+}
+
+static int32_t fault_handler(uint32_t first, uint32_t, uint32_t, uint32_t) {
+    const unsigned rec = fault_rd32(first), ctx = fault_rd32(first + 4);
+    const unsigned code = fault_rd32(rec), nparams = fault_rd32(rec + 16);
+    const unsigned p0 = nparams > 0 ? fault_rd32(rec + 20) : 0, p1 = nparams > 1 ? fault_rd32(rec + 24) : 0;
+    const unsigned iar = fault_rd32(ctx + 0x08), lr = fault_rd32(ctx + 0x0C);
+    if (!fault_code(code) || !title_code(iar)) return 0;                  /* theirs: searched on */
+    if (__atomic_exchange_n(&g_in_fault, 1u, __ATOMIC_ACQUIRE)) return 0; /* one report */
+    const char* phase = g_trace_phase;
+    const char* step = g_trace_step;
+    fault_line("fault: code %08X at %08X, lr %08X; %s %08X; hardware thread %u, frame %u (%s, %s)", code, iar, lr,
+               code == 0xC0000005u ? (p0 ? "a write to" : "a read of") : "parameter", nparams > 1 ? p1 : p0,
+               (unsigned)xsdk_thread_hardware_thread(), (unsigned)g_frame, phase ? phase : "", step ? step : "");
+    fault_line("fault: r1 %08X r3 %08X r4 %08X r5 %08X r6 %08X r7 %08X r8 %08X r9 %08X r10 %08X r11 %08X",
+               fault_gpr(ctx, 1), fault_gpr(ctx, 3), fault_gpr(ctx, 4), fault_gpr(ctx, 5), fault_gpr(ctx, 6),
+               fault_gpr(ctx, 7), fault_gpr(ctx, 8), fault_gpr(ctx, 9), fault_gpr(ctx, 10), fault_gpr(ctx, 11));
+    /* the back chain: each stwu keeps the caller's frame at 0, and a frame's
+     * LR save word is at 4 of its caller's */
+    unsigned frame = fault_gpr(ctx, 1);
+    for (int i = 0; i < 12 && frame >= 0x00070000u && frame < 0x7FFF0000u && !(frame & 3); ++i) {
+        unsigned next = fault_rd32(frame);
+        if (next <= frame || next - frame > 0x40000u || next >= 0x7FFF0000u) break;
+        fault_line("fault: frame %08X returns to %08X", next, fault_rd32(next + 4));
+        frame = next;
+    }
+    fault_line("fault: ending the title (spire360.map of this build names the addresses)");
+    fault_write_logs();
+    xsdk_log_close(); /* default.log's lines reach the drive before the title ends */
+    XamLoaderTerminateTitle();
+    return 0;
+}
+
+static void install_fault_handler() {
+    HANDLE kernel = 0;
+    void* set = 0;
+    const uint32_t err = XexGetModuleHandle("xboxkrnl.exe", &kernel);
+    if (err != 0 || XexGetProcedureAddress(kernel, 0x36D, &set) < 0 || !set) {
+        logf("fault: no RtlSetVectoredExceptionHandler (0x%08X): faults stay silent", (unsigned)err);
+        return;
+    }
+    typedef uint32_t (*SetHandler)(uint32_t first, uint32_t handler);
+    const uint32_t h = (uint32_t)(uintptr_t)fault_handler;
+    ((SetHandler)set)(h, h);
+}
+
 /* Keep protocol latency separate from scene building and effect playback.
  * A rewards screen may be held until the killing blow has finished. */
 class TimedLogicLink : public SrtLink {
@@ -443,6 +581,7 @@ int main() {
 #else
     logf("spire360 starting (xSDK %s build)", RELEASE ? "release" : "development");
 #endif
+    install_fault_handler();
     double started = now_ms();
     VkRenderer* renderer = VkRenderer::create();
     std::string err;
@@ -649,7 +788,10 @@ int main() {
                 log_memory("as the logic ended");
                 logf("logic: its thread has ended (its output: spire360_logic.txt)");
                 logic_ended = true;
+                flush_log();
             }
+            /* the log writer's: a decision on its way (held lines wait) */
+            if (game->busy() || flow->starting()) g_busy_ms = now_ms();
         }
 
         double t = now_ms();
@@ -693,6 +835,7 @@ int main() {
         if (pace_frame(renderer, work) == 2) ++paced30;
         renderer->present();
         double f3 = now_ms();
+        g_frame_end_ms = f3;
         if (dumped) flush_log();
         acc_ms += f1 - f0;
         acc_draw += f2 - f1;

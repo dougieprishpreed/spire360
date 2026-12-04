@@ -144,6 +144,16 @@ void srt_plat_release(void* p);
 /* Optional: also append the debug log to a file. NULL closes it. */
 void srt_plat_set_log_file(const char* path);
 
+/* The log file's held lines. On the Xbox 360 (xsdk) the file is on the drive
+ * the game streams from, so srt_plat_log keeps its lines in memory and the
+ * host writes them (srt_plat_log_flush) when it is quiet; the runtime writes
+ * them itself at a trap or an exit. srt_plat_log_held: the bytes held.
+ * srt_plat_log_flush_try: as flush, but gives up (0) rather than wait for a
+ * lock (a fault handler's). Elsewhere every line is written at once: no-ops. */
+void srt_plat_log_flush(void);
+int srt_plat_log_flush_try(void);
+size_t srt_plat_log_held(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -441,6 +441,11 @@ void srt_plat_log(int stream, const char* text, size_t len) {
 #endif
 }
 
+/* every line is written as it comes (srt_plat.h) */
+void srt_plat_log_flush(void) {}
+int srt_plat_log_flush_try(void) { return 1; }
+size_t srt_plat_log_held(void) { return 0; }
+
 /* ---- threads ---- */
 
 struct srt_mutex {

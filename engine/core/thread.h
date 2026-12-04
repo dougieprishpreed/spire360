@@ -16,6 +16,8 @@ public:
     ~Mutex();
     void lock();
     void unlock();
+    /* the lock if no other thread holds it (a fault handler's: never waits) */
+    bool try_lock();
 
 private:
     Mutex(const Mutex&);

@@ -37,6 +37,7 @@ Mutex::~Mutex() {
 
 void Mutex::lock() { EnterCriticalSection((CRITICAL_SECTION*)impl_); }
 void Mutex::unlock() { LeaveCriticalSection((CRITICAL_SECTION*)impl_); }
+bool Mutex::try_lock() { return TryEnterCriticalSection((CRITICAL_SECTION*)impl_) != 0; }
 
 namespace {
 struct Start {
@@ -201,6 +202,7 @@ Mutex::~Mutex() {
 
 void Mutex::lock() { pthread_mutex_lock((pthread_mutex_t*)impl_); }
 void Mutex::unlock() { pthread_mutex_unlock((pthread_mutex_t*)impl_); }
+bool Mutex::try_lock() { return pthread_mutex_trylock((pthread_mutex_t*)impl_) == 0; }
 
 namespace {
 struct Start {

@@ -79,6 +79,73 @@ if(SPIRE_RELEASE)
     set_property(SOURCE "${ROOT}/xsdk/main.cpp" APPEND PROPERTY COMPILE_DEFINITIONS SPIRE_RELEASE=1)
 endif()
 
+# The hot code in the middle of .text (spire360.ld: xsdk's script with rules ahead of its `*(.text .text.*)`): the
+# first half of the logic's rarely-run files (by their C's size), then the code that runs often (the logic's -O2
+# files, its runtime, the engine, main.cpp and the libraries), then the rest. A relative branch reaches 32 MB and .text
+# is ~48 MB: in xsdk's order the engine sat first and the C libraries last (every engine call to operator new and
+# delete, std::string, memcpy and memcmp went through a stub of ld's: lis, addi, mtctr, bctr), and the logic's hot
+# files lay between their -Os twins across the image (976952e: 77,433 stubbed calls, 23,045 from the engine, 4,452
+# from the hot logic). From the middle every caller is within reach of it (Cuphead360's rule, 635c772).
+# SPIRE_LAYOUT=OFF: xsdk's own order.
+option(SPIRE_LAYOUT "the hot code in the middle of .text" ON)
+if(SPIRE_LAYOUT)
+    string(REGEX MATCH "-T [^ ]*xsdk\\.ld" LD_FLAG "${CMAKE_EXE_LINKER_FLAGS}")
+    if(NOT LD_FLAG)
+        message(FATAL_ERROR "the link flags name no -T <xsdk.ld> to replace: ${CMAKE_EXE_LINKER_FLAGS}")
+    endif()
+    string(SUBSTRING "${LD_FLAG}" 3 -1 XSDK_LD)
+    set(TEXT_RULE "*(.text .text.*)")
+    file(READ "${XSDK_LD}" LD_TEXT)
+    string(FIND "${LD_TEXT}" "${TEXT_RULE}" TEXT_AT)
+    string(FIND "${LD_TEXT}" "${TEXT_RULE}" TEXT_LAST REVERSE)
+    if(TEXT_AT EQUAL -1 OR NOT TEXT_AT EQUAL TEXT_LAST)
+        message(FATAL_ERROR "${XSDK_LD}: not one ${TEXT_RULE} for the layout's rules to go before")
+    endif()
+    set(COLD_C ${LOGIC_COLD})
+    list(SORT COLD_C)
+    set(COLD_TOTAL 0)
+    foreach(F ${COLD_C})
+        file(SIZE "${F}" S)
+        math(EXPR COLD_TOTAL "${COLD_TOTAL} + ${S}")
+    endforeach()
+    math(EXPR COLD_HALF "${COLD_TOTAL} / 2")
+    set(LAYOUT_RULES "\t\t/* the first half of the logic's rarely-run files */\n")
+    set(COLD_SUM 0)
+    set(COLD_FIRST 0)
+    foreach(F ${COLD_C})
+        file(SIZE "${F}" S)
+        math(EXPR COLD_NEXT "${COLD_SUM} + ${S}")
+        if(COLD_NEXT GREATER COLD_HALF)
+            break()
+        endif()
+        set(COLD_SUM ${COLD_NEXT})
+        get_filename_component(N "${F}" NAME)
+        string(APPEND LAYOUT_RULES "\t\t*libspire_logic.a:${N}.obj(.text .text.*)\n")
+        math(EXPR COLD_FIRST "${COLD_FIRST} + 1")
+    endforeach()
+    string(APPEND LAYOUT_RULES "\t\t/* the code that runs often: the logic's, its runtime, the engine, the libraries */\n"
+        "\t\t*libspire_logic.a:m5_logic.s??????????.c.obj(.text .text.*)\n"
+        "\t\t*libspire_logic.a:logic.c.obj(.text .text.*)\n"
+        "\t\t*libspire_logic.a:srt_*.c.obj(.text .text.*)\n"
+        "\t\t*libspire_logic.a:logic_glue.c.obj(.text .text.*)\n"
+        "\t\t*/engine/*.cpp.obj(.text .text.*)\n"
+        "\t\t*main.cpp.obj(.text .text.*)\n"
+        "\t\t*big_alloc.c.obj(.text .text.*)\n"
+        "\t\t*libstdc++.a:*(.text .text.*)\n\t\t*libsupc++.a:*(.text .text.*)\n"
+        "\t\t*libm.a:*(.text .text.*)\n\t\t*libc.a:*(.text .text.*)\n\t\t*libgcc.a:*(.text .text.*)\n"
+        "\t\t*libxsdk.a:*(.text .text.*)\n\t\t*libvulkan4xenon.a:*(.text .text.*)\n"
+        "\t\t/* the rest: the other rarely-run files */\n")
+    string(REPLACE "${TEXT_RULE}" "${LAYOUT_RULES}\t\t${TEXT_RULE}" LD_TEXT "${LD_TEXT}")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/spire360.ld" "${LD_TEXT}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${XSDK_LD}")
+    string(REPLACE "${LD_FLAG}" "-T ${CMAKE_CURRENT_BINARY_DIR}/spire360.ld" CMAKE_EXE_LINKER_FLAGS
+        "${CMAKE_EXE_LINKER_FLAGS}")
+    list(LENGTH COLD_C COLD_COUNT)
+    message(STATUS "spire360: the hot code after ${COLD_FIRST} of ${COLD_COUNT} rarely-run files "
+        "(${CMAKE_CURRENT_BINARY_DIR}/spire360.ld)")
+    set_property(TARGET spire360 APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/spire360.ld")
+endif()
+
 target_link_libraries(spire360 PRIVATE spire_logic "${VULKAN4XENON}/build/libvulkan4xenon.a")
 set_property(TARGET spire360 APPEND PROPERTY LINK_DEPENDS "${VULKAN4XENON}/build/libvulkan4xenon.a")
 # xSDK's import stubs have no .note.GNU-stack; the console has no such thing.

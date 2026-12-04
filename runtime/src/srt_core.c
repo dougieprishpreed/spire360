@@ -146,6 +146,8 @@ void trap(Trap t) {
     char msg[96];
     sprintf(msg, "[srt] TRAP: %s\n", trapDescription(t));
     srt_plat_log(2, msg, strlen(msg));
+    /* the logic stops here: its held lines (srt_plat.h) to the file now */
+    srt_plat_log_flush();
     if (srt_guest_jmp_set) {
         longjmp(srt_guest_jmp, SRT_EXIT_TRAP_BASE + (int)t + 1);
     }
@@ -153,6 +155,7 @@ void trap(Trap t) {
 }
 
 void srt_exit_guest(int code) {
+    srt_plat_log_flush();
     if (srt_guest_jmp_set) {
         /* longjmp cannot carry 0; encode the exit code as code + 1. */
         longjmp(srt_guest_jmp, code + 1);

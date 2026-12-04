@@ -69,6 +69,8 @@ cmake -S "$ROOT/xsdk" -B "$OUT/cmake" -G Ninja \
 cmake --build "$OUT/cmake" -j"$JOBS"
 
 cp "$OUT/cmake/spire360.xex" "$OUT/default.xex"
+# its link map: the addresses a fault report names (xsdk/main.cpp's handler)
+cp "$OUT/cmake/spire360.map" "$OUT/spire360.map"
 # the logic's data segments, which the XEX reads at start (game:\logic.dat)
 cp "$LOGIC/logic.dat" "$OUT/logic.dat"
 mkdir -p "$OUT/licenses"

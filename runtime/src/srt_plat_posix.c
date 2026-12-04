@@ -303,6 +303,93 @@ void srt_plat_set_log_file(const char* path) {
     }
 }
 
+#if defined(__XSDK__)
+/* The console: lines held in memory (up to 1 MB; past it they are counted and
+ * dropped, never written from here), written to the log file by
+ * srt_plat_log_flush. xsdk's stderr and stdout are synchronous writes to
+ * default.log, one per call: not echoed (spire360's logic wrote each line
+ * twice, flushed, from its own thread as the next room's files loaded). */
+#define SRT_LOG_HOLD_MAX ((size_t)1024 * 1024)
+static pthread_mutex_t srt_log_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t srt_log_write_lock = PTHREAD_MUTEX_INITIALIZER;
+static char* srt_log_held;
+static size_t srt_log_len, srt_log_cap, srt_log_dropped;
+
+void srt_plat_log(int stream, const char* text, size_t len) {
+    (void)stream;
+    pthread_mutex_lock(&srt_log_lock);
+    if (srt_log_len + len > srt_log_cap && srt_log_len + len <= SRT_LOG_HOLD_MAX) {
+        size_t cap = srt_log_cap ? srt_log_cap : 64 * 1024;
+        char* grown;
+        while (cap < srt_log_len + len) cap *= 2;
+        if (cap > SRT_LOG_HOLD_MAX) cap = SRT_LOG_HOLD_MAX;
+        grown = (char*)realloc(srt_log_held, cap);
+        if (grown != NULL) {
+            srt_log_held = grown;
+            srt_log_cap = cap;
+        }
+    }
+    if (srt_log_len + len <= srt_log_cap) {
+        memcpy(srt_log_held + srt_log_len, text, len);
+        srt_log_len += len;
+    } else {
+        srt_log_dropped += len;
+    }
+    pthread_mutex_unlock(&srt_log_lock);
+}
+
+/* The held lines taken under the lock (a new buffer starts with the next
+ * line), written outside it: the logic never waits for the drive. */
+static void srt_log_write_out(void) {
+    char* lines;
+    size_t len, dropped;
+    pthread_mutex_lock(&srt_log_lock);
+    lines = srt_log_held;
+    len = srt_log_len;
+    dropped = srt_log_dropped;
+    srt_log_held = NULL;
+    srt_log_len = srt_log_cap = srt_log_dropped = 0;
+    pthread_mutex_unlock(&srt_log_lock);
+    if (srt_log_file != NULL && len > 0) {
+        fwrite(lines, 1, len, srt_log_file);
+    }
+    if (srt_log_file != NULL && dropped > 0) {
+        fprintf(srt_log_file, "[srt] log: %lu bytes of lines left out (more than 1 MB held)\n", (unsigned long)dropped);
+    }
+    if (srt_log_file != NULL && (len > 0 || dropped > 0)) {
+        fflush(srt_log_file);
+    }
+    free(lines);
+}
+
+void srt_plat_log_flush(void) {
+    pthread_mutex_lock(&srt_log_write_lock);
+    srt_log_write_out();
+    pthread_mutex_unlock(&srt_log_write_lock);
+}
+
+int srt_plat_log_flush_try(void) {
+    if (pthread_mutex_trylock(&srt_log_write_lock) != 0) {
+        return 0;
+    }
+    if (pthread_mutex_trylock(&srt_log_lock) != 0) {
+        pthread_mutex_unlock(&srt_log_write_lock);
+        return 0;
+    }
+    pthread_mutex_unlock(&srt_log_lock);
+    srt_log_write_out();
+    pthread_mutex_unlock(&srt_log_write_lock);
+    return 1;
+}
+
+size_t srt_plat_log_held(void) {
+    size_t n;
+    pthread_mutex_lock(&srt_log_lock);
+    n = srt_log_len;
+    pthread_mutex_unlock(&srt_log_lock);
+    return n;
+}
+#else
 void srt_plat_log(int stream, const char* text, size_t len) {
     FILE* f = stream == 1 ? stdout : stderr;
     fwrite(text, 1, len, f);
@@ -312,6 +399,11 @@ void srt_plat_log(int stream, const char* text, size_t len) {
         fflush(srt_log_file);
     }
 }
+
+void srt_plat_log_flush(void) {}
+int srt_plat_log_flush_try(void) { return 1; }
+size_t srt_plat_log_held(void) { return 0; }
+#endif
 
 /* ---- threads ---- */
 
