@@ -53,21 +53,21 @@ of the folder again, so copying an update onto the console never puts them back 
 
 Building on Linux or macOS instead: [docs/BUILD_LINUX_MAC.md](docs/BUILD_LINUX_MAC.md).
 
-### Without Setup: the build guide and 360convert.exe
+### Without Setup: the build guide and 360convert
 
-You can also build `default.xex` yourself and convert the game's files with **360convert.exe**:
+You can also build `default.xex` yourself and convert the game's files with the **360convert** folder:
 
 1. Build `default.xex` and `logic.dat` by [the build guide](docs/BUILD_LINUX_MAC.md), on Linux or in WSL on
-   Windows, adding `--xex-only` to its build command. Copy what it makes (`default.xex`, `logic.dat`, `licenses`,
-   `spire360.ini`) into a folder named `spire360`.
-2. Put `360convert.exe` (built on Windows by `python converter/build_360convert.py`:
-   [docs/DEVELOPING.md](docs/DEVELOPING.md#360convertexe)) in the folder that holds `spire360` and run it. Choose
-   `SlayTheSpire2.pck` in your Slay the Spire 2 folder when it asks. It converts the game's art, sound and text into
-   `spire360\spire` (about 1 GB), and makes the `spire360` folder if there isn't one. The first run downloads Godot
-   (about 60 MB), which renders the game's fonts. Your saves in the folder are left alone.
+   Windows, adding `--xex-only` to its build command. Keep what it makes: `default.xex`, `logic.dat` and `licenses`.
+2. Run `360convert.cmd` in the 360convert folder (built on Windows by `converter\build_360convert.cmd`:
+   [docs/DEVELOPING.md](docs/DEVELOPING.md#360convert)): double-click it and choose `SlayTheSpire2.pck` in your Slay
+   the Spire 2 folder, or drop that file on it. It makes a `spire360` folder beside itself and converts the game's
+   art, sound and text into `spire360\spire` (about 1 GB). The first run downloads Godot (about 60 MB), which
+   renders the game's fonts. Your saves in the folder are left alone.
+3. Copy `default.xex`, `logic.dat` and `licenses` from step 1 into that `spire360` folder.
 
-Run 360convert.exe again after a game update. Windows may warn that it doesn't recognise the program (it isn't
-signed): choose *More info*, then *Run anyway*.
+Run 360convert.cmd again after a game update. The folder runs the official Python and .NET it carries; nothing is
+installed.
 
 ## Putting it on the console
 

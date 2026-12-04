@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """360convert: the game's files in Spire360's format, staged for the console.
 
-    360convert.exe [path to SlayTheSpire2.pck]
+    360convert.cmd [path to SlayTheSpire2.pck or the game's folder] [--no-pause]
 
-Run it in the folder that holds (or is to hold) the spire360 folder for the
-console. It asks for the game's SlayTheSpire2.pck (in the Slay the Spire 2
+The 360convert folder (converter/build_360convert.py) runs this on the
+official Python beside it and makes the spire360 folder beside its
+360convert.cmd; from a source checkout it is made in the current folder. It asks for the game's SlayTheSpire2.pck (in the Slay the Spire 2
 folder Steam installed), converts its art, sound and text, and puts them in
 spire360\\spire (pack.s3p, data). default.xex and logic.dat come from your
 own build (the README's guide). The saves the console keeps in
@@ -17,7 +18,7 @@ the official build from github.com/godotengine) into
 
 From a source checkout: python converter/convert360.py, with the
 converter's requirements, .NET 10 and Godot (convert.py fetch-godot).
-The executable: python converter/build_360convert.py.
+The folder: converter/build_360convert.cmd.
 """
 import ctypes
 import multiprocessing
@@ -36,23 +37,33 @@ FOLDER = "spire360"
 FATX_NAME = 42
 
 
-def frozen():
-    return getattr(sys, "frozen", False)
+HERE = os.path.dirname(os.path.abspath(__file__))
+FOLDER_ROOT = os.path.dirname(HERE)
+
+
+def packaged():
+    """Run from the 360convert folder (app/ beside python/, dotnet/ and
+    360convert.cmd), not from a source checkout."""
+    return os.path.isfile(os.path.join(FOLDER_ROOT, "360convert.cmd"))
 
 
 def setup_environment():
-    """Inside 360convert.exe: the converter's files are the ones bundled in
-    it, its caches and work go to %LOCALAPPDATA%\\Spire360\\360convert, and
-    FmodMetadata is the published executable beside them."""
-    if not frozen():
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
-    base = sys._MEIPASS
+    """In the 360convert folder: the converter's files are app/'s, its caches
+    and work go to %LOCALAPPDATA%\\Spire360\\360convert, and FmodMetadata.dll
+    runs on the folder's .NET. From a source checkout: the repository's."""
+    if not packaged():
+        return os.path.join(HERE, ".cache")
     local = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     cache = os.path.join(local, "Spire360", "360convert")
-    os.environ["SPIRE_ROOT"] = base
+    dotnet = os.path.join(FOLDER_ROOT, "dotnet")
+    os.environ["SPIRE_ROOT"] = HERE
     os.environ["SPIRE_CACHE"] = cache
-    os.environ["SPIRE_FMOD_METADATA"] = os.path.join(base, "FmodMetadata.exe")
-    sys.path.insert(0, os.path.join(base, "converter"))
+    os.environ["SPIRE_FMOD_METADATA"] = os.path.join(HERE, "fmod", "FmodMetadata.dll")
+    os.environ["SPIRE_DOTNET"] = os.path.join(dotnet, "dotnet.exe")
+    # the folder's runtime only, never one installed on the PC
+    os.environ["DOTNET_ROOT"] = dotnet
+    os.environ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+    os.environ["DOTNET_NOLOGO"] = "1"
     return cache
 
 
@@ -203,26 +214,19 @@ def stage(work, target, release_ini):
               + long_names[0])
 
 
-def pause_if_own_console():
-    """Double-clicked, the console window is this program's alone: keep it
-    open until a key, so its last lines can be read."""
+def pause(wanted):
+    """Its window stays open until Enter, so its last lines can be read
+    (--no-pause: not, for scripts)."""
+    if not wanted:
+        return
     try:
-        procs = (ctypes.c_uint32 * 4)()
-        if ctypes.windll.kernel32.GetConsoleProcessList(procs, 4) <= 1 + (1 if frozen() else 0):
-            input("\nPress Enter to close.")
-    except (AttributeError, OSError, EOFError):
+        input("\nPress Enter to close.")
+    except (EOFError, OSError):
         pass
 
 
 def run():
     cache = setup_environment()
-    if "--licenses" in sys.argv[1:]:
-        if frozen():
-            with open(os.path.join(sys._MEIPASS, "360convert-licenses.txt"), encoding="utf-8") as f:
-                print(f.read())
-        else:
-            print("See converter/build_360convert.py: it writes 360convert-licenses.txt beside the executable.")
-        return 0
     cwd = os.getcwd()
     print("360convert: the game's art, sound and text for Spire360\n")
     target = os.path.join(cwd, FOLDER)
@@ -270,12 +274,12 @@ def run():
     if errors:
         print(f"\nWarning: {len(errors)} of the game's files could not be converted (above); the rest are staged.")
 
-    release_ini = os.path.join(os.environ.get("SPIRE_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(
-        __file__))), "tools", "install", "spire360.ini")
+    release_ini = os.path.join(os.environ.get("SPIRE_ROOT") or os.path.dirname(HERE), "tools", "install",
+                               "spire360.ini")
     print()
     stage(os.path.join(work, "pack"), target, release_ini)
     shutil.rmtree(work, ignore_errors=True)
-    if frozen():
+    if packaged():
         # the converted sounds' cache (about 1 GB) is only for runs again
         shutil.rmtree(os.path.join(cache, "audio"), ignore_errors=True)
     print(f"\nDone in {(time.time() - t0) / 60:.0f} min: {os.path.join(target, 'spire')} holds the game's files.")
@@ -287,6 +291,7 @@ def run():
 
 
 def main():
+    wanted = "--no-pause" not in sys.argv[1:]  # read now: run() hands sys.argv to the converter
     try:
         rc = run()
     except KeyboardInterrupt:
@@ -297,11 +302,11 @@ def main():
         traceback.print_exc()
         print(f"\n360convert stopped: {e}")
         rc = 1
-    pause_if_own_console()
+    pause(wanted)
     return rc
 
 
 if __name__ == "__main__":
-    # the conversion's worker processes start this executable again
+    # (the conversion's worker processes run python.exe on this script again)
     multiprocessing.freeze_support()
     sys.exit(main())

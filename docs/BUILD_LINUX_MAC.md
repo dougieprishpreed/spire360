@@ -78,11 +78,12 @@ more is quicker if it has the cores: it keeps to 1 GB of memory for each).
 
 The `default.xex` it builds is a release build: its testing logs are off unless `spire360.ini` says `diagnostics=1`.
 
-**On Windows with 360convert.exe** (WSL, without Setup): add `--xex-only`. The build then skips the game's art,
+**On Windows with 360convert** (WSL, without Setup): add `--xex-only`. The build then skips the game's art,
 sound and text (its `pack` stage) and the output folder gets `default.xex`, `logic.dat`, `licenses/` and
-`spire360.ini` only. Copy those into the `spire360` folder, then run `360convert.exe` in the folder that holds
-`spire360` (or where it's to be made): it asks for `SlayTheSpire2.pck` and puts the game's files in
-`spire360\spire`. The rest of this step's checks then apply to that folder.
+`spire360.ini` only. Run the 360convert folder's `360convert.cmd`: it asks for `SlayTheSpire2.pck`, makes a
+`spire360` folder beside itself and puts the game's files in
+`spire360\spire`. Copy the build's `default.xex`, `logic.dat` and `licenses/` into it; the rest of this step's
+checks then apply to that folder.
 
 **Success** is the `##spire done` line and, in the output folder:
 

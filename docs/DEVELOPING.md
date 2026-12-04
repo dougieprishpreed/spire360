@@ -32,16 +32,21 @@ Its `default.xex` is a **release build**: the testing traces off unless `spire36
 and no testing cheats. `tools/xsdk/build.sh` makes one with `SPIRE_RELEASE=1`; without it, a development build, its
 diagnostics on.
 
-## 360convert.exe
+## 360convert
 
-`converter/convert360.py` is the converter as one Windows program for players: run in the folder that holds (or is to
-hold) `spire360`, it asks for `SlayTheSpire2.pck` with a file dialog (or takes its path as an argument), converts it,
-and stages `spire360\spire` (and `spire360.ini` when there is none), leaving the saves alone. It downloads Godot
-4.5.1 on its first run, into `%LOCALAPPDATA%\Spire360\360convert` where its work goes.
-`python converter/build_360convert.py` builds it on Windows (Python 3.10+, the .NET 10 SDK): a virtual environment
-of its own with the converter's packages and PyInstaller, `tools/fmod_metadata` published as a self-contained
-`FmodMetadata.exe`, into `out/release/360convert.exe` with `360convert-licenses.txt` beside it. The game's MP3 sounds
-are decoded with libsndfile there (the same samples as ffmpeg's).
+`converter/convert360.py` is the converter for players, run by the 360convert folder's `360convert.cmd`: it asks for
+`SlayTheSpire2.pck` with a file dialog (or takes it, or the game's folder, as an argument; `--no-pause` for scripts),
+converts it, and stages `spire360\spire` beside the .cmd (and `spire360.ini` when there is none), leaving the saves
+alone. It downloads Godot 4.5.1 on its first run, into `%LOCALAPPDATA%\Spire360\360convert` where its work goes.
+
+`converter\build_360convert.cmd` builds the folder on Windows (the 64-bit Python 3.13 from python.org as `py -3.13`,
+and the .NET 10 SDK) into `out\release\360convert`, with `360convert.zip` of it: the official Python laid out as
+python.org's embeddable package, the converter's sources and its packages (pinned, from PyPI's wheels) in `app\`,
+`tools/fmod_metadata` built as a library (`FmodMetadata.dll`) run by a copy of the installed .NET runtime in
+`dotnet\`, and `360convert-licenses.txt`. No program of ours is in it: python.exe and dotnet.exe are signed by the
+Python Software Foundation and Microsoft (a PyInstaller 360convert.exe, a new unsigned program, is what antivirus
+engines flag). The build probes the folder's Python and .NET in a bare environment. The game's MP3 sounds are
+decoded with libsndfile there (the same samples as ffmpeg's, within 1).
 
 ## Each step by hand
 

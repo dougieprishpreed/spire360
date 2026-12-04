@@ -200,11 +200,13 @@ class Baker:
                 continue
             dest.write_bytes(raw)
         metadata_path = folder / 'metadata.json'
-        # FmodMetadata published as an executable of its own (360convert.exe
-        # carries one), else built from tools/fmod_metadata and run on .NET
+        # FmodMetadata already built (the 360convert folder's FmodMetadata.dll,
+        # run on its own .NET: SPIRE_DOTNET), else built from
+        # tools/fmod_metadata and run on the installed .NET
         published = os.environ.get('SPIRE_FMOD_METADATA')
         if published:
-            run_tool = [published]
+            run_tool = ([os.environ.get('SPIRE_DOTNET') or 'dotnet', published] if published.endswith('.dll')
+                        else [published])
         else:
             tool = ROOT / 'out/tools/fmod_metadata/FmodMetadata.dll'
             sources = ROOT / 'tools/fmod_metadata'
