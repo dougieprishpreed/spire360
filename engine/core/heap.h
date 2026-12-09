@@ -15,6 +15,11 @@ size_t heap_in_use();
  * memory all the same. */
 size_t heap_held();
 
+/* An allocation outside malloc that found no memory (the GPU's, through
+ * the renderer) asks this once and tries again if it returns nonzero: the
+ * console's emergency reserve (xsdk/main.cpp), NULL elsewhere. */
+extern int (*g_memory_short)(void);
+
 } /* namespace spire */
 
 #endif

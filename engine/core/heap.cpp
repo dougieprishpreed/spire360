@@ -7,6 +7,8 @@
 
 namespace spire {
 
+int (*g_memory_short)(void) = NULL;
+
 size_t heap_in_use() {
 #if defined(SPIRE_MALLINFO) && defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 33)
     struct mallinfo2 m = mallinfo2(); /* mallinfo's counts are ints there, and deprecated */

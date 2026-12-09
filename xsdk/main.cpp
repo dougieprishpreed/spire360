@@ -282,8 +282,49 @@ static void log_memory(const char* when) {
     logf("memory %s: %u MB free of %u MB, logic %u MB", when, f, t, spire_logic_memory_kb() / 1024);
 }
 
-/* the big blocks' pages (big_alloc.c) */
+/* the big blocks' pages, the big requests newlib's heap took instead, and
+ * newlib's heap's address space (big_alloc.c) */
 extern "C" size_t spire_big_bytes(void);
+extern "C" void spire_big_fallbacks(size_t* count, size_t* bytes);
+extern "C" size_t spire_sbrk_reserved(void);
+extern "C" int (*spire_alloc_failed)(void);
+
+/* The emergency reserve: 8 MB committed (and touched) once the logic has
+ * started, released by whichever allocation finds no memory (big_alloc.c's
+ * malloc, so new too; vulkan4xenon's GPU memory through the renderer),
+ * which then tries again. A moment of memory pressure where nothing can be
+ * freed (another thread, mid-load) then costs a stutter rather than the
+ * run: the frame loop's next look sets the caches' budgets to their floor
+ * and takes the reserve back once memory is free again. rp118 went back to
+ * the dashboard on one allocation of the Queen's fight. Releasing allocates
+ * nothing (an allocation failed just before). */
+enum { RESERVE_BYTES = 8 << 20 };
+static void* volatile g_reserve = NULL;
+static volatile unsigned g_reserve_uses = 0;
+
+static int reserve_release() {
+    void* p = __sync_lock_test_and_set(&g_reserve, (void*)NULL);
+    if (!p) return 0;
+    uint32_t none = 0;
+    NtFreeVirtualMemory(&p, &none, MEM_RELEASE, 0);
+    __sync_fetch_and_add(&g_reserve_uses, 1);
+    return 1;
+}
+
+extern "C" int spire_reserve_release_c(void) { return reserve_release(); }
+
+/* 1 taken now, 0 held already, -1 no memory for it */
+static int reserve_take() {
+    if (g_reserve) return 0;
+    void* p = NULL;
+    uint32_t n = RESERVE_BYTES;
+    if (!NT_SUCCESS(NtAllocateVirtualMemory(&p, &n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, 0))) return -1;
+    memset(p, 0, RESERVE_BYTES); /* committed and touched: the pages are the title's */
+    if (__sync_bool_compare_and_swap(&g_reserve, (void*)NULL, p)) return 1;
+    n = 0;
+    NtFreeVirtualMemory(&p, &n, MEM_RELEASE, 0);
+    return 0;
+}
 
 static double now_ms() {
     struct timespec ts;
@@ -620,7 +661,23 @@ int main() {
     }
     logf("logic: started in %.1f ms", now_ms() - t0);
     log_memory("with the logic");
+    /* the caches' budgets as they were tuned (the reserve's 8 MB not taken off) */
     const unsigned free_with_logic = free_memory_mb();
+    if (reserve_take() < 0) logf("memory: no memory for the emergency reserve");
+    spire_alloc_failed = spire_reserve_release_c;
+    g_memory_short = spire_reserve_release_c;
+    {
+        /* the title's address space (767 MB): newlib's heap's share, the
+         * logic's, the rest the big blocks' (rp118: 21 MB left them) */
+        MM_QUERY_STATISTICS_RESULT st;
+        memset(&st, 0, sizeof(st));
+        st.size = sizeof(st);
+        if (NT_SUCCESS(MmQueryStatistics(&st)))
+            logf("memory: address space %u MB reserved of %u (newlib's heap may grow to %u MB), the emergency "
+                 "reserve %s",
+                 st.title.reserved_virtual_memory_bytes >> 20, st.title.total_virtual_memory_bytes >> 20,
+                 (unsigned)(spire_sbrk_reserved() >> 20), g_reserve ? "8 MB" : "none");
+    }
     /* trace_loads logs each load; otherwise they are kept for the long
      * frames' lines (what a hitch read and made, and its update's phases:
      * a clock read and a push per load, logged only past 250 ms) */
@@ -698,6 +755,10 @@ int main() {
     bool low_logged = false, logic_ended = false;
     unsigned silent_logged = 0;
     int pressure = 0; /* the memory valve's level (0 none) */
+    unsigned reserve_seen = 0; /* the emergency reserve's uses the valve has seen */
+    /* the reserve back once this much is free (8 MB of it then leave the
+     * valve's first step, 28 MB, behind) */
+    const unsigned RESERVE_BACK_MB = 40;
     unsigned no_room_seen = 0; /* the canvas's no-room count the valve has seen */
     /* The caches' budgets grow with what the start leaves free: 80 MB of
      * textures, 32 of kept sounds and 12 of skeletons were set with 252 MB
@@ -891,13 +952,31 @@ int main() {
          * and at once a step tighter when a texture finds no room (a shop's
          * textures came in one frame at 22 MB free, and the next
          * allocation took the console to the dashboard: rp108). */
-        if (g_frame % 15 == 0) {
+        /* The emergency reserve went to an allocation that found no memory:
+         * the next frame sets the floor's budgets (their idle textures,
+         * sounds, skeletons and parses go at once), and the reserve comes
+         * back once RESERVE_BACK_MB are free. */
+        bool reserve_spent = g_reserve_uses != reserve_seen;
+        if (g_frame % 15 == 0 || reserve_spent) {
             unsigned free_mb = free_memory_mb();
             int level = free_mb < 18 ? 2 : free_mb < 28 ? 1 : 0;
             if (level < pressure && free_mb < 44) level = pressure;
             if (canvas->no_room_count() != no_room_seen) {
                 no_room_seen = canvas->no_room_count();
                 if (level <= pressure && pressure < 2) level = pressure + 1;
+            }
+            if (reserve_spent) {
+                reserve_seen = g_reserve_uses;
+                level = 2;
+                size_t fell, fell_bytes;
+                spire_big_fallbacks(&fell, &fell_bytes);
+                logf("memory: the emergency reserve went to an allocation that found none (frame %u, decision %d, "
+                     "%u MB free; heap %.1f MB in use of %.1f MB held, big blocks %.1f MB, %u fell back to the "
+                     "heap): the caches' budgets at their floor",
+                     g_frame, game->decision_count(), free_mb, heap_in_use() / 1048576.0, heap_held() / 1048576.0,
+                     spire_big_bytes() / 1048576.0, (unsigned)fell);
+            } else if (!g_reserve && free_mb >= RESERVE_BACK_MB && reserve_take() > 0) {
+                logf("memory: the emergency reserve taken back (frame %u, %u MB free)", g_frame, free_mb);
             }
             if (level != pressure) {
                 pressure = level;
@@ -967,10 +1046,14 @@ int main() {
                      "decoders, %.0f reading music",
                      loads.longest_busy[0], loads.longest_busy[1], loads.longest_busy[2], loads.longest_busy[3]);
             SceneLibrary::MemoryStats ms = lib->memory_stats();
-            if (g_diagnostics) logf("heap: %.1f MB in use of %.1f MB held, big blocks %.1f MB; parsed scenes %.1f MB (%u files; "
+            size_t fell, fell_bytes;
+            spire_big_fallbacks(&fell, &fell_bytes);
+            if (g_diagnostics) logf("heap: %.1f MB in use of %.1f MB held, big blocks %.1f MB (%u fell back to the heap, "
+                 "%.1f MB; the reserve used %u times); parsed scenes %.1f MB (%u files; "
                  "%.1f MB the warm-up's alone, %u let go), "
                  "skeletons %.1f MB (%u, %u in use, %u let go), particle preprocesses kept %.1f MB",
-                 heap_in_use() / 1048576.0, heap_held() / 1048576.0, spire_big_bytes() / 1048576.0,
+                 heap_in_use() / 1048576.0, heap_held() / 1048576.0, spire_big_bytes() / 1048576.0, (unsigned)fell,
+                 fell_bytes / 1048576.0, g_reserve_uses,
                  ms.scene_bytes / 1048576.0, ms.scene_files, ms.warm_scene_bytes / 1048576.0, ms.scenes_evicted,
                  ms.skeleton_bytes / 1048576.0, ms.skeletons, ms.skeletons_used, ms.skeletons_evicted,
                  Particles2D::preprocess_cache_bytes() / 1048576.0);

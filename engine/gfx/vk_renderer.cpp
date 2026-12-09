@@ -1,5 +1,6 @@
 #include "vk_renderer.h"
 
+#include "../core/heap.h"
 #include "../core/pack.h"
 #include "image.h"
 
@@ -76,6 +77,16 @@ bool vk_ok(VkResult r, const char* what) {
     if (r == VK_SUCCESS) return true;
     log_warn("vk: %s failed (%d)", what, (int)r);
     return false;
+}
+
+/* vkAllocateMemory, once more if the memory was short and the console's
+ * emergency reserve went (g_memory_short; rp118's Queen fight found no GPU
+ * memory for a 13 MB texture) */
+VkResult allocate_memory(VkDevice dev, const VkMemoryAllocateInfo* ai, VkDeviceMemory* mem) {
+    VkResult r = vkAllocateMemory(dev, ai, NULL, mem);
+    if ((r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) && g_memory_short && g_memory_short())
+        r = vkAllocateMemory(dev, ai, NULL, mem);
+    return r;
 }
 
 /* The pixel shader variants: canvas.hlsl's ps_main by its branches, the
@@ -855,7 +866,7 @@ bool Impl::make_buffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, b
     VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     ai.memoryTypeIndex = cached ? memory_type(req.memoryTypeBits, want | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0)
                                 : memory_type(req.memoryTypeBits, want, VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
-    if (!vk_ok(vkAllocateMemory(dev_, &ai, NULL, &b.mem), "vkAllocateMemory (buffer)")) {
+    if (!vk_ok(allocate_memory(dev_, &ai, &b.mem), "vkAllocateMemory (buffer)")) {
         vkDestroyBuffer(dev_, b.buf, NULL);
         b = Buffer();
         return false;
@@ -898,7 +909,7 @@ bool Impl::make_image(VkTexture* t, VkFormat format, VkImageUsageFlags usage) {
     ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    if (!vk_ok(vkAllocateMemory(dev_, &ai, NULL, &t->mem), "vkAllocateMemory (image)")) {
+    if (!vk_ok(allocate_memory(dev_, &ai, &t->mem), "vkAllocateMemory (image)")) {
         vkDestroyImage(dev_, t->image, NULL);
         t->image = VK_NULL_HANDLE;
         return false;

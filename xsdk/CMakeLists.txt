@@ -150,6 +150,8 @@ target_link_libraries(spire360 PRIVATE spire_logic "${VULKAN4XENON}/build/libvul
 set_property(TARGET spire360 APPEND PROPERTY LINK_DEPENDS "${VULKAN4XENON}/build/libvulkan4xenon.a")
 # xSDK's import stubs have no .note.GNU-stack; the console has no such thing.
 target_link_options(spire360 PRIVATE "-Wl,--gc-sections,--no-warn-execstack,-Map,${CMAKE_CURRENT_BINARY_DIR}/spire360.map")
-# Big blocks from the kernel's pages, given back whole (big_alloc.c).
-target_link_options(spire360 PRIVATE "-Wl,--wrap=malloc,--wrap=free,--wrap=realloc,--wrap=calloc")
+# Big blocks from the kernel's pages, given back whole, and newlib's heap's
+# address space capped (big_alloc.c).
+target_link_options(spire360 PRIVATE
+    "-Wl,--wrap=malloc,--wrap=free,--wrap=realloc,--wrap=calloc,--wrap=memalign,--wrap=_free_r,--wrap=_realloc_r,--wrap=sbrk")
 xsdk_add_xex(spire360 TITLE_ID ${SPIRE_TITLE_ID} NAME "Spire360")
