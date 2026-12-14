@@ -24,6 +24,7 @@
 
 #include <stdint.h>
 
+#include <xsdk/display.h>
 #include <xsdk/kernel.h>
 #include <xsdk/log.h>
 #include <xsdk/thread.h>
@@ -623,6 +624,24 @@ int main() {
     logf("spire360 starting (xSDK %s build)", RELEASE ? "release" : "development");
 #endif
     install_fault_handler();
+#ifdef XSDK_DISPLAY_HAS_INTERLACE_VARIANT
+    /* game:\interlace.txt (both builds; clover360's test hook): how 1280x720 is scaled onto a 1080i or 480i output,
+     * for trying the alternatives on a console (xsdk/display.h, xsdk_display_interlace_variant): one number, 0x22
+     * for example. Read before the renderer opens the display. Without it the scaling follows the kernel's own
+     * there; progressive outputs never read the setting. */
+    {
+        FILE* q = fopen("game:/interlace.txt", "rb");
+        if (q) {
+            char text[32] = {0};
+            size_t n = fread(text, 1, sizeof(text) - 1, q);
+            fclose(q);
+            text[n] = 0;
+            unsigned long variant = strtoul(text, NULL, 0);
+            xsdk_display_interlace_variant((uint32_t)variant);
+            logf("interlace.txt: interlaced outputs scaled by variant 0x%lX", variant);
+        }
+    }
+#endif
     double started = now_ms();
     VkRenderer* renderer = VkRenderer::create();
     std::string err;

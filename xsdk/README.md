@@ -54,6 +54,12 @@ export XSDK=<deps>/xsdk VULKAN4XENON=<deps>/vulkan4xenon \
 tools/xsdk/build.sh
 ```
 
+xsdk gets Spire360's patches first (`xsdk/patches/`: 1280x720 scaled onto 1080i and 480i
+outputs, where xsdk otherwise keeps the kernel's 640x480 and vulkan4xenon's swapchain fails).
+`build_all.sh` applies them to its own checkout. With a checkout other projects share, make a
+patched copy of it instead (`XSDK=<copy> tools/xsdk/deps.sh`), and build with `XSDK` set to the
+copy and `V4X_XSDK` to the shared xsdk that a shared vulkan4xenon is built against.
+
 The translated logic comes from `out/logic/c` (`tools/build_logic.py`, as for the XDK build).
 Spire360 follows the latest xsdk and vulkan4xenon: `build.sh` builds on whatever the checkouts
 hold and says when their origin has moved on. Output: `/opt/spire360-xsdk/output/default.xex`

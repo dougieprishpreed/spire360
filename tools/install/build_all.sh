@@ -164,6 +164,22 @@ stage_packages() {
 
 stage_sources() {
   fetch https://github.com/xenosworks/xsdk.git "$SRC/xsdk"
+  # Spire360's changes to xsdk (xsdk/patches/: 1280x720 scaled onto 1080i and 480i outputs, where xsdk keeps
+  # the kernel's 640x480 and vulkan4xenon's swapchain fails). Their notes (TODO.md, docs/) are left out, which
+  # xsdk's own commits change most. One that no longer applies to xsdk's latest is skipped with a warning (xsdk
+  # may have taken it in).
+  local p
+  for p in "$ROOT"/xsdk/patches/xsdk-*.patch; do
+    [ -f "$p" ] || continue
+    if git -C "$SRC/xsdk" apply --reverse --check --exclude=TODO.md --exclude='docs/*' "$p" 2>/dev/null; then
+      continue
+    fi
+    if git -C "$SRC/xsdk" apply --exclude=TODO.md --exclude='docs/*' "$p"; then
+      echo "xsdk: applied $(basename "$p")"
+    else
+      echo "xsdk: $(basename "$p") does not apply to $(git -C "$SRC/xsdk" rev-parse --short HEAD); building without it"
+    fi
+  done
   fetch https://github.com/xenosworks/vulkan4xenon.git "$SRC/vulkan4xenon"
   fetch https://github.com/xenosworks/glslang-xenon.git "$SRC/glslang-xenon" xenon
 }

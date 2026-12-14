@@ -3,7 +3,8 @@
 #
 #   XSDK=... VULKAN4XENON=... GLSLANG=... XSDK_TOOLCHAIN=... tools/xsdk/build.sh
 #
-# XSDK and VULKAN4XENON: checkouts of xenosworks/xsdk and vulkan4xenon,
+# XSDK and VULKAN4XENON: checkouts of xenosworks/xsdk and vulkan4xenon (XSDK
+# the one tools/xsdk/deps.sh keeps, xsdk/patches/ applied on top),
 # GLSLANG a glslang binary (glslang-xenon's host build), XSDK_TOOLCHAIN
 # where xsdk's tools/toolchain/build.sh installed GCC. Spire360 follows the
 # latest of both: it builds on what the checkouts hold, and says when
@@ -40,17 +41,22 @@ fi
 for dep in XSDK VULKAN4XENON; do
   dir="${!dep}"
   head="$(git -C "$dir" rev-parse --short HEAD)"
+  # "+": patched (xsdk/patches/)
+  mark=""
+  [ -n "$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)" ] && mark="+"
   origin="$(git -C "$dir" ls-remote origin HEAD 2>/dev/null | cut -c1-7 || true)"
   if [ -n "$origin" ] && [ "$origin" != "$head" ]; then
-    echo "$dep: $head, but origin is at $origin: update the checkout to build on the latest"
+    echo "$dep: $head$mark, but origin is at $origin: update the checkout to build on the latest"
   else
-    echo "$dep: $head"
+    echo "$dep: $head$mark"
   fi
 done
 
 TC="$XSDK_TOOLCHAIN/bin/powerpc-xsdk-elf-"
 make -C "$XSDK" -j"$JOBS" TOOLCHAIN="$TC" build/libxsdk.a build/host/libxsc.so
-make -C "$VULKAN4XENON" -j"$JOBS" XSDK="$XSDK" TOOLCHAIN="$TC" build/libvulkan4xenon.a
+# vulkan4xenon builds against V4X_XSDK (default XSDK): a shared checkout (the CTR360-XSDK distro's, which other
+# projects use) keeps its own xsdk's headers; xsdk/patches/ add to them, change nothing it reads.
+make -C "$VULKAN4XENON" -j"$JOBS" XSDK="${V4X_XSDK:-$XSDK}" TOOLCHAIN="$TC" build/libvulkan4xenon.a
 bash "$ROOT/tools/xsdk/shaders.sh" "$OUT/shaders"
 
 # The log's first line names the commit ("+": local changes; a Windows
@@ -62,6 +68,14 @@ if [ -n "$COMMIT" ] &&
 fi
 DATE="$(git -C "$ROOT" log -1 --format=%cI 2>/dev/null || true)"
 
+# CMake keeps the toolchain file of its first configure: with XSDK moved to another checkout (tools/xsdk/deps.sh's
+# patched one) it would still compile and link the old SDK's headers, xsdk.ld and libxsdk.a. A cache naming
+# another xsdk goes (the objects stay; ninja rebuilds what changed).
+CACHE="$OUT/cmake/CMakeCache.txt"
+if [ -f "$CACHE" ] && ! grep -qx "CMAKE_TOOLCHAIN_FILE:[A-Z]*=$XSDK/cmake/xsdk.cmake" "$CACHE"; then
+  echo "The CMake cache names another xsdk ($(grep '^CMAKE_TOOLCHAIN_FILE' "$CACHE" | cut -d= -f2)): configuring again"
+  rm -f "$CACHE"
+fi
 cmake -S "$ROOT/xsdk" -B "$OUT/cmake" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$XSDK/cmake/xsdk.cmake" -DXSDK_TOOLCHAIN="$XSDK_TOOLCHAIN" -DCMAKE_BUILD_TYPE=Release \
   -DVULKAN4XENON="$VULKAN4XENON" -DSPIRE_SHADERS="$OUT/shaders" -DSPIRE_LOGIC_C="$LOGIC" \
