@@ -150,14 +150,13 @@ fetch() {
   fi
 }
 
-# xsdk/patches/<repo>-*.patch on a checkout just fetched
+# xsdk/patches/<repo>-*.patch, in the order of their names, on the checkout as fetched: it goes back to its commit
+# first, so a run on one already patched does the same (patches to one file can't be told applied one at a time).
 patch_source() {
   local repo="$1" p
+  git -C "$SRC/$repo" reset -q --hard
   for p in "$ROOT"/xsdk/patches/"$repo"-*.patch; do
     [ -f "$p" ] || continue
-    if git -C "$SRC/$repo" apply --reverse --check --exclude=TODO.md --exclude='docs/*' "$p" 2>/dev/null; then
-      continue
-    fi
     if git -C "$SRC/$repo" apply --exclude=TODO.md --exclude='docs/*' "$p"; then
       echo "$repo: applied $(basename "$p")"
     else
@@ -178,8 +177,8 @@ stage_packages() {
 
 stage_sources() {
   fetch https://github.com/xenosworks/xsdk.git "$SRC/xsdk"
-  # Spire360's changes to xsdk and vulkan4xenon (xsdk/patches/: 1280x720 scaled onto 1080i and 480i outputs, where
-  # xsdk keeps the kernel's 640x480 and vulkan4xenon's swapchain fails; a 1080p output's own size for
+  # Spire360's changes to xsdk and vulkan4xenon (xsdk/patches/: 1280x720 scaled onto 1080i, 480i and 576i outputs,
+  # where xsdk keeps the kernel's 640x480 and vulkan4xenon's swapchain fails; a 1080p output's own size for
   # spire360.ini's resolution=1080). Their notes (TODO.md, docs/) are left out, which the projects' own commits
   # change most. One that no longer applies to the latest is skipped with a warning (it may have been taken in, or
   # the game is built without what it brings).

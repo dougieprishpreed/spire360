@@ -8,11 +8,14 @@
 #
 # Each checkout starts as a clone of the shared one (or of github.com/xenosworks where there's none) at the same
 # commit. Patches, in the order of their names:
-# - xsdk-interlaced-output (clover360's): 1280x720 scaled onto 1080i and 480i outputs, which kept the kernel's 640x480
-#   and so failed vulkan4xenon's swapchain; progressive outputs unchanged.
+# - xsdk-interlaced-output (clover360's): 1280x720 scaled onto interlaced outputs, which kept the kernel's 640x480 and
+#   so failed vulkan4xenon's swapchain. Right at 1080i; it stopped the display at 480i and 576i.
 # - xsdk-output-size, on top of it, and vulkan4xenon-output-size (isaac360's): a display of the output's own size
 #   shown 1:1, a 1080p output's 1920x1080, for a title that asks (spire360.ini's resolution=1080); 1280x720 as before
 #   for one that doesn't.
+# - xsdk-standard-definition, on top of both (balatro360's 480i-576i-output, from xenosworks/xsdk#25's measurements):
+#   480i and 576i have the kernel set the scaler, a 4:3 screen's picture letterboxed by the output's window; every scaled
+#   output resets that window. Not seen on a 480i screen yet.
 # A checkout is matched against its HEAD with the first k patches applied and the rest are applied in order (a patch on
 # top of another can't be reverse-checked alone); other changes in it, or a patch that no longer applies, stop here.
 set -euo pipefail

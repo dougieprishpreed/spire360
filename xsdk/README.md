@@ -63,9 +63,9 @@ export XSDK=<deps>/xsdk VULKAN4XENON=<deps>/vulkan4xenon \
 tools/xsdk/build.sh
 ```
 
-xsdk and vulkan4xenon get Spire360's patches first (`xsdk/patches/`: 1280x720 scaled onto 1080i
-and 480i outputs, where xsdk otherwise keeps the kernel's 640x480 and vulkan4xenon's swapchain
-fails; the output's own 1920x1080 for `resolution=1080`). `build_all.sh` applies them to its own
+xsdk and vulkan4xenon get Spire360's patches first (`xsdk/patches/`: 1280x720 scaled onto 1080i,
+480i and 576i outputs, where xsdk otherwise keeps the kernel's 640x480 and vulkan4xenon's
+swapchain fails (480i and 576i not seen on a screen yet); the output's own 1920x1080 for `resolution=1080`). `build_all.sh` applies them to its own
 checkouts. With checkouts other projects share, `DEPS=<folder> tools/xsdk/deps.sh` makes patched
 copies in a folder of their own; build with `XSDK` and `VULKAN4XENON` set to those. Without
 vulkan4xenon's patch the game builds and `resolution=1080` does nothing.
