@@ -102,6 +102,13 @@ see. The logs let a session be replayed exactly as it was played.
 
 Options for testing and performance reports are in `spire360.ini` beside `default.xex`.
 
+## 1080p
+
+The game draws at 1280x720 and the console scales that to your screen. With the console set to 1080p, `resolution=1080`
+in `spire360.ini` draws the cards, the text and the menus at 1920x1080 instead, so they are sharper to read; the
+backgrounds, the fights and their effects stay at 1280x720. It costs some speed and memory. On any other video setting
+(1080i too) the option changes nothing.
+
 ## For developers
 
 How the port works and how to build each part by hand: [docs/DEVELOPING.md](docs/DEVELOPING.md).

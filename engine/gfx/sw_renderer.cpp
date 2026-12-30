@@ -11,6 +11,10 @@ SwRenderer::SwRenderer()
       screen_levels_(0) {
     for (int i = 0; i < 4; ++i) ripple_[i] = 0;
     cap_w_ = cap_h_ = 0;
+    group_src_ = &layer_;
+    hi_w_ = hi_h_ = frame_w_ = frame_h_ = 0;
+    zoomed_ = false;
+    zoom_x_ = zoom_y_ = 1;
 }
 
 Texture* SwRenderer::create_texture(const TextureData& d) {
@@ -45,8 +49,50 @@ void SwRenderer::begin(int w, int h, const Color& c) {
     clip_on_ = false;
     tris_ = 0;
     target_ = &fb_;
+    group_src_ = &layer_;
+    zoomed_ = false;
+    zoom_x_ = zoom_y_ = 1;
     screen_levels_ = 0;
 }
+
+static void sample(const Image& img, float u, float v, int flags, float out[4]);
+
+/* An image at another size, read bilinearly */
+static void resample(const Image& from, int w, int h, Image& to) {
+    to.resize(w, h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float t[4];
+            sample(from, ((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h, 0, t);
+            u8* d = to.at(x, y);
+            for (int k = 0; k < 4; ++k) d[k] = (u8)(t[k] * 255.0f + 0.5f);
+        }
+}
+
+bool SwRenderer::begin_hires() {
+    if (!hi_w_ || zoomed_ || cap_w_ || target_ != &fb_) return false;
+    frame_w_ = fb_.w;
+    frame_h_ = fb_.h;
+    Image big;
+    resample(fb_, hi_w_, hi_h_, big);
+    fb_.w = hi_w_;
+    fb_.h = hi_h_;
+    fb_.px.swap(big.px);
+    zoom_x_ = (float)hi_w_ / (float)frame_w_;
+    zoom_y_ = (float)hi_h_ / (float)frame_h_;
+    zoomed_ = true;
+    return true;
+}
+
+bool SwRenderer::begin_ahead() {
+    if (!zoomed_ || cap_w_ || target_ != &fb_) return false;
+    ahead_.resize(fb_.w, fb_.h);
+    for (size_t i = 0; i < ahead_.px.size(); ++i) ahead_.px[i] = 0;
+    target_ = &ahead_;
+    return true;
+}
+
+void SwRenderer::end_ahead() { target_ = &fb_; }
 
 bool SwRenderer::begin_capture(int w, int h) {
     if (cap_w_ || target_ != &fb_ || w <= 0 || h <= 0 || w > fb_.w || h > fb_.h) return false;
@@ -89,10 +135,10 @@ bool SwRenderer::begin_group(const Rect2& b) {
         for (int y = gy0_; y < gy1_ && gx1_ > gx0_; ++y) memset(layer_.at(gx0_, y), 0, (size_t)(gx1_ - gx0_) * 4);
     }
     /* Pixels whose centres the bounds contain, like the triangle coverage. */
-    gx0_ = (int)floorf(b.pos.x + 0.5f);
-    gy0_ = (int)floorf(b.pos.y + 0.5f);
-    gx1_ = (int)floorf(b.pos.x + b.size.x + 0.5f);
-    gy1_ = (int)floorf(b.pos.y + b.size.y + 0.5f);
+    gx0_ = (int)floorf(b.pos.x * zoom_x_ + 0.5f);
+    gy0_ = (int)floorf(b.pos.y * zoom_y_ + 0.5f);
+    gx1_ = (int)floorf((b.pos.x + b.size.x) * zoom_x_ + 0.5f);
+    gy1_ = (int)floorf((b.pos.y + b.size.y) * zoom_y_ + 0.5f);
     if (gx0_ < 0) gx0_ = 0;
     if (gy0_ < 0) gy0_ = 0;
     if (gx1_ > fb_.w) gx1_ = fb_.w;
@@ -108,14 +154,22 @@ void SwRenderer::end_group() { target_ = &fb_; }
 void SwRenderer::set_clip(const Rect2* r) {
     clip_on_ = r != NULL;
     if (r) {
-        cx0_ = (int)floorf(r->pos.x + 0.5f);
-        cy0_ = (int)floorf(r->pos.y + 0.5f);
-        cx1_ = (int)floorf(r->pos.x + r->size.x + 0.5f);
-        cy1_ = (int)floorf(r->pos.y + r->size.y + 0.5f);
+        cx0_ = (int)floorf(r->pos.x * zoom_x_ + 0.5f);
+        cy0_ = (int)floorf(r->pos.y * zoom_y_ + 0.5f);
+        cx1_ = (int)floorf((r->pos.x + r->size.x) * zoom_x_ + 0.5f);
+        cy1_ = (int)floorf((r->pos.y + r->size.y) * zoom_y_ + 0.5f);
     }
 }
 
 void SwRenderer::draw_triangles(Texture* tex, const Vertex* v, int count, BlendMode blend, int flags) {
+    if (zoomed_) {
+        for (int i = 0; i + 2 < count; i += 3) {
+            Vertex t[3] = { v[i], v[i + 1], v[i + 2] };
+            for (int k = 0; k < 3; ++k) t[k].pos = Vec2(t[k].pos.x * zoom_x_, t[k].pos.y * zoom_y_);
+            triangle((SwTexture*)tex, t[0], t[1], t[2], blend, flags);
+        }
+        return;
+    }
     for (int i = 0; i + 2 < count; i += 3) triangle((SwTexture*)tex, v[i], v[i + 1], v[i + 2], blend, flags);
 }
 
@@ -180,7 +234,9 @@ bool SwRenderer::set_screen(const ScreenParams* p) {
     screen_ = *p;
     if (screen_levels_ == 0) {
         if (screen_mips_.empty()) screen_mips_.resize(1);
-        screen_mips_[0] = fb_;
+        /* the copy keeps the frame's size (its blurs are counted in it) */
+        if (zoomed_) resample(fb_, frame_w_, frame_h_, screen_mips_[0]);
+        else screen_mips_[0] = fb_;
         screen_levels_ = 1;
     }
     int need = p->mode == SCREEN_DARK || p->mode == SCREEN_GLASS ? (int)ceilf(p->lod) : 0;
@@ -1252,7 +1308,7 @@ void SwRenderer::triangle(SwTexture* tex, const Vertex& A, const Vertex& B, cons
         if (x1 > cx1_) x1 = cx1_;
         if (y1 > cy1_) y1 = cy1_;
     }
-    if (target_ == &layer_ || (flags & DRAW_GROUP)) {
+    if (target_ == &layer_ || ((flags & DRAW_GROUP) && group_src_ == &layer_)) {
         /* Group draws and their mask stay inside the group's bounds. */
         if (x0 < gx0_) x0 = gx0_;
         if (y0 < gy0_) y0 = gy0_;
@@ -1507,7 +1563,7 @@ void SwRenderer::triangle(SwTexture* tex, const Vertex& A, const Vertex& B, cons
             }
             if (flags & DRAW_GROUP) {
                 /* The layer (premultiplied) through the mask's alpha. */
-                const u8* l = layer_.at(x, y);
+                const u8* l = group_src_->at(x, y);
                 float m = s[3] * col[3];
                 s[0] = l[0] * (1.0f / 255.0f) * m;
                 s[1] = l[1] * (1.0f / 255.0f) * m;
@@ -1551,7 +1607,7 @@ void SwRenderer::triangle(SwTexture* tex, const Vertex& A, const Vertex& B, cons
                  * ours starts clear and goes over the screen by its alpha,
                  * and an additive child's alpha (the Underdocks' water
                  * reflections, light.png) darkened its whole quad (rp105). */
-                r = dr + sr; g = dg + sg; b = db + sb; a = target_ == &layer_ ? da : da + sa * (1 - da);
+                r = dr + sr; g = dg + sg; b = db + sb; a = target_ == &layer_ || target_ == &ahead_ ? da : da + sa * (1 - da);
                 break;
             case BLEND_SUB:
                 /* alpha too, as D3D9's REVSUBTRACT and Godot's blend_sub

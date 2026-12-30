@@ -569,6 +569,7 @@ int main(int argc, char** argv) {
     bool no_shots = false; /* --no-shots: no PNGs (soaks keep the log only) */ /* --hp: the player's max HP and HP after the start (soaks reach the end) */
     int settle = 60; /* frames before a decision's shot */
     float scale = 2.0f / 3.0f;
+    bool hires = false;
     unsigned auto_seed = 1;
     std::vector<unsigned> pad_script, run_script; /* --pad-run: in a --menu run, from --pad-after on */
     /* --mash: auto play to the first fight, then these presses every
@@ -641,6 +642,8 @@ int main(int argc, char** argv) {
         }
         else if (strcmp(argv[i], "--settle") == 0 && i + 1 < argc) settle = atoi(argv[++i]);
         else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) scale = (float)atof(argv[++i]);
+        else if (strcmp(argv[i], "--hires") == 0) hires = true; /* the console's 1080p picture (begin_hires) */
+        else if (strcmp(argv[i], "--sharp-fights") == 0) SceneTree::set_sharp_fights(true);
         else if (strcmp(argv[i], "--auto") == 0 && i + 1 < argc) auto_seed = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (strcmp(argv[i], "--pad") == 0 && i + 1 < argc) parse_pad(argv[++i], pad_script);
         else if (strcmp(argv[i], "--pad-run") == 0 && i + 1 < argc) parse_pad(argv[++i], run_script);
@@ -707,6 +710,7 @@ int main(int argc, char** argv) {
     GameClient game(&lib, &tree, replay ? (LogicLink*)&replayed : (LogicLink*)&link);
     g_trace_game = &game;
     SwRenderer sw;
+    if (hires) sw.set_hires(1920, 1080);
     Canvas canvas(&sw, &pack);
     /* the warm-up's textures read on a thread of their own, as on the
      * console */

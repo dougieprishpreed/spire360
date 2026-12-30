@@ -258,6 +258,24 @@ public:
         (void)reuse;
         return NULL;
     }
+    /* A picture larger than the frame's (the console's 1080p output): the
+     * draws after begin_hires go, in the same coordinates, onto the frame
+     * as drawn so far stretched over that larger picture, so what comes
+     * after it (cards, text, menus) has the output's own pixels while the
+     * backgrounds and effects before it cost what they did. Once a frame,
+     * outside groups and captures. can_hires: there is such a picture.
+     * false: the frame goes on as it is. */
+    virtual bool can_hires() const { return false; }
+    virtual bool begin_hires() { return false; }
+    /* After begin_hires, before its first draw: the canvas groups to come
+     * drawn ahead into one layer of the larger picture's size, each
+     * clipped to its bounds, none over another (a group's own pass between
+     * the draws would have the console's eDRAM give up the picture and
+     * load it again: it holds one at that size). set_ahead: the DRAW_GROUP
+     * draws composite that layer. */
+    virtual bool begin_ahead() { return false; }
+    virtual void end_ahead() {}
+    virtual void set_ahead(bool on) { (void)on; }
     virtual void end() = 0;
     /* A GPU trace (VkRenderer::trace_next_frame): while traced() is true,
      * the scene names what draws next, each draw charged to the last name

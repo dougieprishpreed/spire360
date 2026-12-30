@@ -12,7 +12,10 @@
  * the Vulkan renderer, offscreen, in place of the software one; --vk-trace
  * then draws it again with the GPU trace on (the log's "gpu trace" lines).
  * --scale 1 renders at the design size (1920x1080) for diffs against a
- * reference; the console uses 2/3 (1280x720).
+ * reference; the console uses 2/3 (1280x720). --hires with it: the
+ * console's 1080p picture (Renderer::begin_hires), the frame at --scale
+ * and what follows its first text at the design size; --sharp-fights as
+ * spire360.ini's.
  *
  * --workers N: the particles' simulation on N worker threads, as the
  * console's (a turbulent system's steps shared out among them). */
@@ -106,7 +109,7 @@ int main(int argc, char** argv) {
     float origin_x = 0, origin_y = 0;
     int hand_focus = -1;
     bool has_origin = false;
-    bool use_vk = false, vk_trace = false;
+    bool use_vk = false, vk_trace = false, hires = false;
     for (int i = 4; i < argc; ++i) {
         if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) scale = (float)atof(argv[++i]);
         else if (strcmp(argv[i], "--spine-anim") == 0 && i + 1 < argc) spine_anim = argv[++i];
@@ -145,6 +148,8 @@ int main(int argc, char** argv) {
         }
         else if (strcmp(argv[i], "--no-scripts") == 0) set_scripts_enabled(false); /* as Godot's render, without the game's C# */
         else if (strcmp(argv[i], "--vk") == 0) use_vk = true;
+        else if (strcmp(argv[i], "--hires") == 0) hires = true;
+        else if (strcmp(argv[i], "--sharp-fights") == 0) SceneTree::set_sharp_fights(true);
         else if (strcmp(argv[i], "--vk-trace") == 0) use_vk = vk_trace = true;
     }
     install_game_scripts();
@@ -368,6 +373,7 @@ int main(int argc, char** argv) {
 #if defined(SPIRE_VK)
         int w = (int)(design.x * scale + 0.5f), h = (int)(design.y * scale + 0.5f);
         VkRenderer* vk = VkRenderer::create();
+        if (hires) vk->want_hires((int)design.x, (int)design.y);
         if (!vk->init(w, h, false, &err)) {
             fprintf(stderr, "vk: %s\n", err.c_str());
             return 1;
@@ -379,10 +385,15 @@ int main(int argc, char** argv) {
             vk->begin(w, h, Color(0.0923724f, 0.122398f, 0.116929f, 1.0f));
             tree.render(canvas);
             vk->end();
-            img.resize(w, h);
             if (!vk->read_frame(img.px)) {
                 fprintf(stderr, "vk: the frame not read back\n");
                 return 1;
+            }
+            img.w = w;
+            img.h = h;
+            if (img.px.size() != (size_t)w * h * 4) { /* the larger picture */
+                img.w = (int)design.x;
+                img.h = (int)design.y;
             }
             calls = canvas.draw_calls();
             if (vk_trace) {
@@ -409,6 +420,7 @@ int main(int argc, char** argv) {
 #endif
     }
     SwRenderer sw;
+    if (hires) sw.set_hires((int)design.x, (int)design.y);
     Canvas canvas(&sw, &pack);
     /* project.binary: rendering/environment/defaults/default_clear_color */
     sw.begin((int)(design.x * scale + 0.5f), (int)(design.y * scale + 0.5f),

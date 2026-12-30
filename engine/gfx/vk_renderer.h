@@ -34,6 +34,11 @@ public:
     /* width x height: the frame. display: show frames on the console's
      * display (present()); else the frames stay offscreen (host checks). */
     virtual bool init(int width, int height, bool display, std::string* error) = 0;
+    /* Before init: a picture of w x h for what follows begin_hires, and on
+     * the console a display of that size, shown 1:1. Where the output isn't
+     * of that size (720p, interlaced, 4:3), or there is no memory for it,
+     * init goes on without: can_hires says which. */
+    virtual void want_hires(int w, int h) = 0;
     /* After end(): the frame on the display, through the ramp. Offscreen,
      * the frame is submitted (read_frame reads it). */
     virtual void present() = 0;

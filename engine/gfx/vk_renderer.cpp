@@ -123,8 +123,9 @@ enum { TRACE_BASE = 2 * FRAMES, TRACE_MAX = 4000 };
 /* What a traced frame's time stamp follows */
 enum { MARK_START, MARK_DRAW, MARK_QUAD, MARK_BEGIN, MARK_END, MARK_UPLOAD, MARK_RESUME };
 /* the targets a pass draws into, for the trace and the counts */
-enum { TARGET_SCENE, TARGET_GROUP, TARGET_CAPTURE, TARGET_SCREEN, TARGET_DISPLAY, TARGET_KINDS };
-const char* const TARGET_NAMES[TARGET_KINDS] = { "scene", "group", "capture", "screen copy", "display" };
+enum { TARGET_SCENE, TARGET_GROUP, TARGET_CAPTURE, TARGET_SCREEN, TARGET_DISPLAY, TARGET_HIRES, TARGET_AHEAD, TARGET_KINDS };
+const char* const TARGET_NAMES[TARGET_KINDS] = { "scene", "group", "capture", "screen copy", "display", "1080p picture",
+                                                 "1080p groups" };
 const char* const LOAD_NAMES[3] = { "clear", "load", "fresh" };
 
 struct Buffer {
@@ -209,6 +210,15 @@ public:
     virtual void end_mask();
     virtual bool begin_capture(int w, int h);
     virtual Texture* end_capture(Texture* reuse);
+    virtual void want_hires(int w, int h) {
+        want_w_ = w;
+        want_h_ = h;
+    }
+    virtual bool can_hires() const { return hires_ != NULL; }
+    virtual bool begin_hires();
+    virtual bool begin_ahead();
+    virtual void end_ahead();
+    virtual void set_ahead(bool on);
     virtual void end();
     virtual void present();
     virtual void set_present_interval(int vblanks) { interval_ = vblanks >= 2 ? 2 : 1; }
@@ -250,6 +260,7 @@ private:
     bool pick_device();
     bool create_device(bool display);
     bool create_swapchain();
+    bool try_swapchain();
     bool create_common();
     u32 memory_type(u32 bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
     bool make_buffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, bool cached);
@@ -274,6 +285,7 @@ private:
     void end_pass();
     void barrier(VkTexture* t, VkImageLayout to);
     void set_target_constants(int w, int h);
+    void units(const VkTexture* t, int* w, int* h) const;
     void draw_quad(VkTexture* tex, int variant, int blend, int sampler, int w, int h);
     /* ---- textures ---- */
     bool upload(VkTexture* t, const u8* data, size_t bytes, int w, int h, VkFormat format);
@@ -334,6 +346,15 @@ private:
     VkTexture* white_;
     VkTexture* ramp_;
     VkTexture* group_;
+    /* the larger picture (begin_hires) and its groups' layer (begin_ahead),
+     * both NULL without one; main_: the frame's own target now, the scene
+     * or the larger picture. The coordinates stay the scene's on both. */
+    int want_w_, want_h_, out_w_, out_h_; /* out: the display's images' */
+    VkTexture* hires_;
+    VkTexture* ahead_;
+    VkTexture* main_;
+    bool hires_fresh_; /* the scene not stretched over it yet */
+    VkTexture* layer_; /* what DRAW_GROUP composites: group_ or ahead_ */
     enum { SCREEN_LEVELS = 6 };
     VkTexture* screen_lv_[SCREEN_LEVELS];
     std::map<u32, VkTexture*> captures_; /* by size: what a capture draws into */
@@ -424,7 +445,8 @@ Impl::Impl()
       uniform_align_(256), surface_(VK_NULL_HANDLE), swapchain_(VK_NULL_HANDLE), image_index_(0), display_(false),
       cmd_pool_(VK_NULL_HANDLE), pipe_layout_(VK_NULL_HANDLE), tex_pool_(VK_NULL_HANDLE), uniform_set_(VK_NULL_HANDLE),
       compat_pass_(VK_NULL_HANDLE), vert_(VK_NULL_HANDLE), failed_(0), frame_(0), frame_started_(false), vertex_used_(0),
-      uniform_used_(0), staging_used_(0), scene_(NULL), white_(NULL), ramp_(NULL), group_(NULL), pass_tex_(NULL),
+      uniform_used_(0), staging_used_(0), scene_(NULL), white_(NULL), ramp_(NULL), group_(NULL), want_w_(0),
+      want_h_(0), out_w_(0), out_h_(0), hires_(NULL), ahead_(NULL), main_(NULL), hires_fresh_(false), layer_(NULL), pass_tex_(NULL),
       pass_open_(false), target_(NULL), target_clear_(false), scene_clear_(false), target_w_(0), target_h_(0), bound_pipe_(VK_NULL_HANDLE),
       bound_tex_set_(VK_NULL_HANDLE), bound_extra_set_(VK_NULL_HANDLE), extra_sets_(0), params_offset_(0),
       params_valid_(false), extra_set_(VK_NULL_HANDLE), batch_(new Vertex[BATCH_MAX]), batch_count_(0), tex_(NULL),
@@ -470,8 +492,8 @@ Impl::~Impl() {
         for (std::map<u32, VkTexture*>::iterator it = captures_.begin(); it != captures_.end(); ++it)
             free_texture(it->second);
         release_screen();
-        VkTexture* own[4] = { scene_, white_, ramp_, group_ };
-        for (int i = 0; i < 4; ++i)
+        VkTexture* own[6] = { scene_, white_, ramp_, group_, hires_, ahead_ };
+        for (int i = 0; i < 6; ++i)
             if (own[i]) free_texture(own[i]);
         for (size_t i = 0; i < swap_images_.size(); ++i) free_texture(swap_images_[i]);
         for (int v = 0; v < V_COUNT; ++v) {
@@ -517,12 +539,24 @@ bool Impl::init(int width, int height, bool display, std::string* error) {
         if (error) *error = "Vulkan set-up failed (see the log)";
         return false;
     }
+    out_w_ = width;
+    out_h_ = height;
     display_ = display && create_swapchain();
     if (display && !display_) {
         if (error) *error = "no swapchain";
         return false;
     }
-    scene_ = make_target(width, height);
+    scene_ = main_ = make_target(width, height);
+    if (want_w_ && (!display || out_w_ == want_w_)) {
+        /* both now, so the caches' budgets are set with them held */
+        hires_ = make_target(want_w_, want_h_);
+        ahead_ = hires_ ? make_target(want_w_, want_h_) : NULL;
+        if (!ahead_) {
+            log_warn("vk: no memory for the %dx%d picture; the frame is stretched to the display", want_w_, want_h_);
+            if (hires_) free_texture(hires_);
+            hires_ = NULL;
+        }
+    }
     TextureData td;
     td.format = TEX_ARGB8;
     td.flags = 0;
@@ -539,6 +573,9 @@ bool Impl::init(int width, int height, bool display, std::string* error) {
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(phys_, &props);
     log_info("vk: %s, %dx%d%s", props.deviceName, width, height, display_ ? "" : " (offscreen)");
+    if (want_w_)
+        log_info("vk: the text, cards and menus at %dx%d, the display's images %dx%d", hires_ ? want_w_ : width,
+                 hires_ ? want_h_ : height, out_w_, out_h_);
     return true;
 }
 
@@ -633,7 +670,32 @@ bool Impl::create_device(bool display) {
     return true;
 }
 
+/* The display at the size want_hires asked for, where the output has it;
+ * else, and where its images find no memory, at the frame's. */
 bool Impl::create_swapchain() {
+#if defined(__XSDK__) && defined(V4X_DISPLAY_OUTPUT)
+    if (want_w_) {
+        v4x_set_display_output(true);
+        out_w_ = want_w_;
+        out_h_ = want_h_;
+        if (try_swapchain()) return true;
+        log_warn("vk: no %dx%d display (the console's output is another size, interlaced or 4:3); %dx%d scaled to it",
+                 want_w_, want_h_, width_, height_);
+        for (size_t i = 0; i < swap_images_.size(); ++i) free_texture(swap_images_[i]);
+        swap_images_.clear();
+        if (swapchain_) vkDestroySwapchainKHR(dev_, swapchain_, NULL);
+        swapchain_ = VK_NULL_HANDLE;
+        if (surface_) vkDestroySurfaceKHR(instance_, surface_, NULL);
+        surface_ = VK_NULL_HANDLE;
+        v4x_set_display_output(false);
+    }
+#endif
+    out_w_ = width_;
+    out_h_ = height_;
+    return try_swapchain();
+}
+
+bool Impl::try_swapchain() {
     u32 n = 0;
     if (vkGetPhysicalDeviceDisplayPropertiesKHR(phys_, &n, NULL) != VK_SUCCESS || !n) return false;
     std::vector<VkDisplayPropertiesKHR> displays(n);
@@ -643,6 +705,9 @@ bool Impl::create_swapchain() {
     if (!m) return false;
     std::vector<VkDisplayModePropertiesKHR> modes(m);
     vkGetDisplayModePropertiesKHR(phys_, displays[0].display, &m, &modes[0]);
+    if (out_w_ != width_ && (modes[0].parameters.visibleRegion.width != (u32)out_w_ ||
+                             modes[0].parameters.visibleRegion.height != (u32)out_h_))
+        return false;
     VkDisplaySurfaceCreateInfoKHR sci;
     memset(&sci, 0, sizeof(sci));
     sci.sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR;
@@ -663,8 +728,8 @@ bool Impl::create_swapchain() {
     ci.minImageCount = caps.minImageCount > 2 ? caps.minImageCount : 2;
     ci.imageFormat = TARGET_FORMAT;
     ci.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-    ci.imageExtent.width = (u32)width_;
-    ci.imageExtent.height = (u32)height_;
+    ci.imageExtent.width = (u32)out_w_;
+    ci.imageExtent.height = (u32)out_h_;
     ci.imageArrayLayers = 1;
     ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -679,8 +744,8 @@ bool Impl::create_swapchain() {
     vkGetSwapchainImagesKHR(dev_, swapchain_, &count, &images[0]);
     for (u32 i = 0; i < count; ++i) {
         VkTexture* t = new VkTexture;
-        t->width = t->orig_width = width_;
-        t->height = t->orig_height = height_;
+        t->width = t->orig_width = out_w_;
+        t->height = t->orig_height = out_h_;
         t->swapchain = true;
         t->image = images[i];
         swap_images_.push_back(t);
@@ -1262,7 +1327,7 @@ void Impl::open_pass(VkTexture* t, bool clear, const float* clear_color, const V
     VkImageLayout final = t->swapchain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkRenderPass rp = render_pass(load, t->layout, final);
     if (trace_on())
-        log_info("vk trace: pass %s %dx%d %s%s", t == scene_ ? "scene" : t == group_ ? "group" : t->swapchain ? "display" : "target",
+        log_info("vk trace: pass %s %dx%d %s%s", t == scene_ ? "scene" : t == hires_ ? "larger" : t == group_ ? "group" : t->swapchain ? "display" : "target",
                  t->width, t->height, load == VK_ATTACHMENT_LOAD_OP_CLEAR ? "clear" : load == VK_ATTACHMENT_LOAD_OP_LOAD ? "load" : "fresh",
                  area ? " (an area)" : "");
     VkClearValue cv;
@@ -1293,7 +1358,9 @@ void Impl::open_pass(VkTexture* t, bool clear, const float* clear_color, const V
     sc.extent.width = (u32)t->width;
     sc.extent.height = (u32)t->height;
     vkCmdSetScissor(cmd, 0, 1, &sc);
-    set_target_constants(t->width, t->height);
+    int uw, uh;
+    units(t, &uw, &uh);
+    set_target_constants(uw, uh);
     bound_pipe_ = VK_NULL_HANDLE;
     bound_tex_set_ = bound_extra_set_ = VK_NULL_HANDLE;
     dirty_ = true;
@@ -1301,6 +1368,14 @@ void Impl::open_pass(VkTexture* t, bool clear, const float* clear_color, const V
     /* its begin's clear or draw-back */
     mark(MARK_BEGIN, target_kind(t), load == VK_ATTACHMENT_LOAD_OP_CLEAR ? 0 : load == VK_ATTACHMENT_LOAD_OP_LOAD ? 1 : 2,
          0, t);
+}
+
+/* The size of a target in the draws' coordinates: its pixels, but for the
+ * larger picture, its layer and the display, which are the frame's. */
+void Impl::units(const VkTexture* t, int* w, int* h) const {
+    bool frame = t == hires_ || t == ahead_ || t->swapchain;
+    *w = frame ? width_ : t->width;
+    *h = frame ? height_ : t->height;
 }
 
 /* The pass of the target the draws go to, begun if it isn't */
@@ -1312,6 +1387,14 @@ void Impl::ensure_pass() {
     if (target_ == scene_) {
         open_pass(scene_, scene_clear_, clear_, NULL);
         scene_clear_ = false;
+    } else if (target_ == hires_) {
+        open_pass(hires_, false, NULL, NULL, hires_fresh_);
+        if (hires_fresh_) {
+            /* the scene over it whole */
+            hires_fresh_ = false;
+            memset(params_, 0, sizeof(params_));
+            draw_quad(scene_, V_COPY, BLEND_NONE, 0, width_, height_);
+        }
     } else if (target_ == group_ && target_clear_) {
         /* A group's pass begins with whatever eDRAM holds there, cleared in
          * the pass. Begun with a clear, a pass of the scene's size has
@@ -1351,6 +1434,8 @@ void Impl::end_pass() {
 
 int Impl::target_kind(const VkTexture* t) const {
     if (t == scene_) return TARGET_SCENE;
+    if (t && t == hires_) return TARGET_HIRES;
+    if (t && t == ahead_) return TARGET_AHEAD;
     if (t == group_) return TARGET_GROUP;
     if (t && t->swapchain) return TARGET_DISPLAY;
     for (int i = 0; i < SCREEN_LEVELS; ++i)
@@ -1753,7 +1838,9 @@ void Impl::begin(int width, int height, const Color& c) {
     screen_levels_ = 0;
     draws_ = 0;
     frame_ended_ = false;
-    target_ = scene_;
+    target_ = main_ = scene_;
+    layer_ = group_;
+    hires_fresh_ = false;
     target_clear_ = false;
     scene_clear_ = true;
     clear_[0] = c.r;
@@ -1770,7 +1857,7 @@ void Impl::begin(int width, int height, const Color& c) {
 
 void Impl::end() {
     flush();
-    if (target_ == scene_) ensure_pass(); /* a frame that drew nothing: the clear */
+    if (target_ == main_) ensure_pass(); /* a frame that drew nothing: the clear */
     end_pass();
     tex_ = NULL;
     frame_ended_ = true;
@@ -1802,10 +1889,11 @@ void Impl::present() {
     }
     VkTexture* img = swap_images_[image_index_];
     img->layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    /* the scene through the display ramp */
+    /* the frame through the display ramp, stretched where the display is
+     * larger (a frame with no text) */
     open_pass(img, false, NULL, NULL);
     memset(params_, 0, sizeof(params_));
-    draw_quad(scene_, V_PRESENT, BLEND_NONE, 2, width_, height_);
+    draw_quad(main_, V_PRESENT, BLEND_NONE, main_->width == img->width ? 2 : 0, width_, height_);
     end_pass();
     /* a traced frame's time isn't its own: the GPU idles at each stamp */
     if (timing_ && !tracing_) {
@@ -1913,6 +2001,7 @@ bool Impl::begin_group(const Rect2& b) {
             return false;
         }
     }
+    layer_ = group_;
     flush();
     /* the bounds in whole pixels, grown to 32 (vulkan4xenon clears and
      * resolves render areas on its 8-pixel grid) */
@@ -1955,8 +2044,54 @@ void Impl::end_group() {
         end_pass();
     }
     in_group_ = false;
-    target_ = scene_;
+    target_ = main_;
     target_clear_ = false;
+    dirty_ = true;
+}
+
+/* ---- the larger picture ---- */
+
+/* The scene's pass ends; the larger picture's begins with its first draw
+ * (ensure_pass), after the groups drawn ahead: it fills eDRAM but for 1.6
+ * MB, so any other pass between has it resolved and drawn back. */
+bool Impl::begin_hires() {
+    if (!hires_ || main_ == hires_ || in_group_ || cap_w_ || mask_on_ || recording_) return false;
+    flush();
+    if (scene_clear_) ensure_pass(); /* nothing drawn yet: its clear */
+    end_pass();
+    main_ = target_ = hires_;
+    hires_fresh_ = true;
+    dirty_ = true;
+    return true;
+}
+
+bool Impl::begin_ahead() {
+    if (!ahead_ || !hires_fresh_ || in_group_ || cap_w_) return false;
+    flush();
+    end_pass();
+    target_ = ahead_;
+    target_clear_ = true;
+    memset(&target_area_, 0, sizeof(target_area_));
+    in_group_ = true;
+    dirty_ = true;
+    ++stats_.groups;
+    return true;
+}
+
+void Impl::end_ahead() {
+    if (target_ != ahead_) return;
+    flush();
+    ensure_pass(); /* nothing drew into it: the clear */
+    end_pass();
+    in_group_ = false;
+    target_ = main_;
+    target_clear_ = false;
+    dirty_ = true;
+}
+
+void Impl::set_ahead(bool on) {
+    flush();
+    layer_ = on ? ahead_ : group_;
     dirty_ = true;
 }
 
@@ -2095,7 +2230,7 @@ Texture* Impl::end_capture(Texture* reuse) {
         end_pass();
     }
     cap_w_ = cap_h_ = 0;
-    target_ = scene_;
+    target_ = main_;
     target_clear_ = false;
     dirty_ = true;
     VkTexture* t = (VkTexture*)reuse;
@@ -2147,7 +2282,7 @@ bool Impl::copy_screen() {
     if (!screen_lv_[0]) screen_lv_[0] = make_target(width_, height_);
     if (!screen_lv_[0]) return false;
     end_pass();
-    if (scene_->layout == VK_IMAGE_LAYOUT_UNDEFINED || scene_clear_) {
+    if (main_->layout == VK_IMAGE_LAYOUT_UNDEFINED || (main_ == scene_ ? scene_clear_ : hires_fresh_)) {
         /* not drawn into yet: its clear first */
         ensure_pass();
         end_pass();
@@ -2155,7 +2290,7 @@ bool Impl::copy_screen() {
     /* fresh: the copy's quad covers it all, nothing to draw back first */
     open_pass(screen_lv_[0], false, NULL, NULL, true);
     memset(params_, 0, sizeof(params_));
-    draw_quad(scene_, V_COPY, BLEND_NONE, 2, width_, height_);
+    draw_quad(main_, V_COPY, BLEND_NONE, main_ == scene_ ? 2 : 0, width_, height_);
     end_pass();
     screen_levels_ = 1;
     ++stats_.screen_copies;
@@ -2233,7 +2368,7 @@ bool Impl::set_screen(const ScreenParams* p) {
         }
         return true;
     }
-    if (screen_failed_ || !dev_ || target_ != scene_) return false;
+    if (screen_failed_ || !dev_ || target_ != main_) return false;
     int need = p->mode == SCREEN_DARK || p->mode == SCREEN_GLASS ? (int)ceilf(p->lod) : 0;
     if (need > SCREEN_LEVELS - 1) need = SCREEN_LEVELS - 1;
     if (screen_levels_ <= need) {
@@ -2398,7 +2533,7 @@ int Impl::variant() const {
     }
     if (fire_on_) return fire_.strength[3] > 1.5f ? V_DOOM_BAR : V_FIRE;
     if (vfx_on_) return vfx_.polar > 0.5f ? V_VFX_POLAR : V_VFX;
-    bool group = (flags_ & DRAW_GROUP) && group_ && !in_group_ && !cap_w_;
+    bool group = (flags_ & DRAW_GROUP) && layer_ && !in_group_ && !cap_w_;
     bool msdf = (flags_ & DRAW_MSDF) != 0;
     /* main.frag's modes: the group's (which leaves the MSDF, the colour
      * matrix and the ripple out, the gradient map's alpha not) or one other
@@ -2650,7 +2785,7 @@ static void fire_params(const FireParams& f, float* c) {
  * uniform ring when they change), the textures and the scissor. */
 void Impl::apply_state() {
     VkCommandBuffer cmd = frames_[frame_].cmd;
-    bool group = (flags_ & DRAW_GROUP) && group_ && !in_group_ && !cap_w_;
+    bool group = (flags_ & DRAW_GROUP) && layer_ && !in_group_ && !cap_w_;
     int v = variant();
     int kind = blend_ == BLEND_PREMULT_ALPHA ? (int)BLEND_MIX : (int)blend_;
     /* additive into a canvas group: its alpha stays (BLEND_ADD_GROUP) */
@@ -2697,7 +2832,7 @@ void Impl::apply_state() {
         xs[i] = 0;
     }
     if (group) {
-        x[X_GROUP] = group_;
+        x[X_GROUP] = layer_;
         xs[X_GROUP] = 2;
     }
     if (v == V_PLAIN_MASK || v == V_FIRE_MASK) {
@@ -2815,12 +2950,20 @@ void Impl::apply_state() {
     }
     VkRect2D sc;
     int tw_px = target_w_, th_px = target_h_;
+    int rc[4] = { clip_[0], clip_[1], clip_[2], clip_[3] };
+    if (pass_tex_ && pass_tex_->width != target_w_) {
+        /* the larger picture's pixels */
+        tw_px = pass_tex_->width;
+        th_px = pass_tex_->height;
+        for (int i = 0; i < 4 && clip_on_; ++i)
+            rc[i] = (int)floorf((float)rc[i] * (i & 1 ? (float)th_px / target_h_ : (float)tw_px / target_w_) + 0.5f);
+    }
     int x0 = 0, y0 = 0, x1 = tw_px, y1 = th_px;
     if (clip_on_) {
-        x0 = clip_[0] > 0 ? clip_[0] : 0;
-        y0 = clip_[1] > 0 ? clip_[1] : 0;
-        x1 = clip_[2] < tw_px ? clip_[2] : tw_px;
-        y1 = clip_[3] < th_px ? clip_[3] : th_px;
+        x0 = rc[0] > 0 ? rc[0] : 0;
+        y0 = rc[1] > 0 ? rc[1] : 0;
+        x1 = rc[2] < tw_px ? rc[2] : tw_px;
+        y1 = rc[3] < th_px ? rc[3] : th_px;
         if (x1 < x0) x1 = x0;
         if (y1 < y0) y1 = y0;
     }
@@ -2898,27 +3041,29 @@ void Impl::draw_batch() {
 
 bool Impl::read_frame(std::vector<u8>& rgba) {
     if (!frame_ended_) end();
-    VkDeviceSize bytes = (VkDeviceSize)width_ * height_ * 4;
+    int w = main_->width, h = main_->height;
+    VkDeviceSize bytes = (VkDeviceSize)w * h * 4;
     if (readback_.size < bytes) {
         destroy_buffer(readback_);
         if (!make_buffer(readback_, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) return false;
     }
     begin_frame();
-    barrier(scene_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier(main_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkBufferImageCopy region;
     memset(&region, 0, sizeof(region));
     region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     region.imageSubresource.layerCount = 1;
-    region.imageExtent.width = (u32)width_;
-    region.imageExtent.height = (u32)height_;
+    region.imageExtent.width = (u32)w;
+    region.imageExtent.height = (u32)h;
     region.imageExtent.depth = 1;
-    vkCmdCopyImageToBuffer(frames_[frame_].cmd, scene_->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_.buf, 1,
+    vkCmdCopyImageToBuffer(frames_[frame_].cmd, main_->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_.buf, 1,
                            &region);
-    barrier(scene_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    barrier(main_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     flush_and_wait();
     rgba.resize((size_t)bytes);
     memcpy(&rgba[0], readback_.map, (size_t)bytes);
-    for (size_t i = 0; i < (size_t)width_ * height_; ++i) { /* BGRA -> RGBA */
+    if (main_ == hires_) destroy_buffer(readback_); /* 8 MB */
+    for (size_t i = 0; i < (size_t)w * h; ++i) { /* BGRA -> RGBA */
         u8 b = rgba[i * 4];
         rgba[i * 4] = rgba[i * 4 + 2];
         rgba[i * 4 + 2] = b;
@@ -2935,7 +3080,7 @@ bool Impl::save_screenshot(const char* path) {
     if (!read_frame(rgba)) return false;
     FILE* f = fopen(path, "wb");
     if (!f) return false;
-    int w = width_, h = height_;
+    int w = main_->width, h = main_->height;
     unsigned row = (unsigned)w * 3, size = 54 + row * (unsigned)h;
     fputc('B', f);
     fputc('M', f);

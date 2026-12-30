@@ -461,7 +461,7 @@ void SceneTree::render_viewport(Canvas& canvas, SubViewport* vp) {
     }
     /* the 3D under it first (Godot's 3D pass, then its canvas) */
     draw_3d(canvas, vp, units, xf);
-    draw_items(canvas, items);
+    draw_items(canvas, items, false);
     vp->rendered(canvas.renderer()->end_capture(vp->texture));
 }
 
@@ -478,7 +478,7 @@ void SceneTree::render(Canvas& canvas) {
     collect(&root_, to_screen_, Color(), 0, NULL, NULL, false, items);
     /* the viewports first (one inside another: found as its turn comes) */
     for (size_t i = 0; i < viewports_.size(); ++i) render_viewport(canvas, viewports_[i]);
-    draw_items(canvas, items);
+    draw_items(canvas, items, true);
     canvas.set_clip(NULL);
     canvas.end_frame();
 }
@@ -523,7 +523,131 @@ static bool adds_through_mask(Canvas& canvas, const std::vector<SceneTree::DrawI
     return true;
 }
 
-void SceneTree::draw_items(Canvas& canvas, std::vector<DrawItem>& items) {
+/* ---- the larger picture (Renderer::begin_hires) ---- */
+
+static bool g_sharp_fights = false;
+void SceneTree::set_sharp_fights(bool on) { g_sharp_fights = on; }
+
+/* A shader that reads the screen as drawn so far. */
+static bool reads_screen(const MaterialRes* m) {
+    static const char* const names[] = {
+        "shaders/dark_blur.gdshader", "shaders/radial_blur.gdshader", "shaders/doom_overlay.gdshader",
+        "shaders/vfx/common/vfx_screen_chromatic_aberration_shader.gdshader",
+        "shaders/vfx/distortion/vfx_screen_distortion_outward_shader.gdshader",
+        "shaders/vfx/scream/vfx_scream_distortion_polar_shader.gdshader"
+    };
+    if (!m || m->kind != Resource::RES_SHADER_MATERIAL) return false;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+        if (m->shader == names[i]) return true;
+    return false;
+}
+
+/* The card a node is part of (NCard: the node its CardContainer is under),
+ * NULL when none. */
+static const Node* card_of(const Node* n) {
+    for (; n; n = n->parent)
+        if (n->name == "CardContainer") return n->parent;
+    return NULL;
+}
+
+static bool under(const Node* n, const Node* top) {
+    for (; n; n = n->parent)
+        if (n == top) return true;
+    return false;
+}
+
+static bool in_fight(const Node* n) {
+    for (; n; n = n->parent)
+        if (n->name == "CombatSceneContainer" || n->name == "CombatVfxContainer") return true;
+    return false;
+}
+
+/* Where the frame goes over to the larger picture: at its first text (what
+ * gains from more pixels: the glyphs are shapes; the art is stored at the
+ * frame's size, but for the cards'), from the start of the card it is on.
+ * A fight's creatures and effects stay before it (set_sharp_fights), and
+ * so does everything up to the last item that reads the whole screen: what
+ * a menu's blur covers gains nothing, and its copy would take the picture
+ * out of eDRAM. order.size(): nowhere. */
+static size_t hires_start(Canvas& canvas, const std::vector<SceneTree::DrawItem*>& order, const Rect2& screen) {
+    size_t from = 0;
+    for (size_t i = order.size(); i-- > 0 && !from;) {
+        const SceneTree::DrawItem& d = *order[i];
+        if (!reads_screen(d.material)) continue;
+        Rect2 r = xform_rect(d.xf, d.ci->item_rect()).intersection(screen);
+        if (r.size.x >= screen.size.x * 0.9f && r.size.y >= screen.size.y * 0.9f) from = i + 1;
+    }
+    size_t at = order.size();
+    for (size_t i = from; i < order.size(); ++i) {
+        SceneTree::DrawItem& d = *order[i];
+        if (d.ci->type != "Label" && d.ci->type != "RichTextLabel") continue;
+        if (!g_sharp_fights && in_fight(d.ci)) continue;
+        if (!draws_something(canvas, d)) continue;
+        at = i;
+        break;
+    }
+    if (at == order.size()) return at;
+    if (const Node* card = card_of(order[at]->ci))
+        while (at > from && under(order[at - 1]->ci, card)) --at;
+    /* not inside a canvas group: from its beginning */
+    for (size_t i = at; i-- > 0;) {
+        if (order[i]->group == GROUP_MASK) break;
+        if (order[i]->group == GROUP_BEGIN) {
+            for (size_t j = i + 1; j < order.size(); ++j)
+                if (order[j]->ci == order[i]->ci && order[j]->group == GROUP_MASK) {
+                    if (j >= at) at = i;
+                    break;
+                }
+            break;
+        }
+    }
+    return at;
+}
+
+/* The canvas groups from `from` on whose layers can be drawn before the
+ * larger picture's pass begins (Renderer::begin_ahead): those over none
+ * drawn ahead already, into the one layer; their beginnings in `ahead`.
+ * The others get their layers in their turn. */
+void SceneTree::draw_ahead(Canvas& canvas, std::vector<DrawItem*>& order, size_t from, std::vector<size_t>& ahead) {
+    Renderer* r = canvas.renderer();
+    std::vector<Rect2> taken;
+    std::vector<size_t> masks;
+    for (size_t i = from; i < order.size(); ++i) {
+        if (order[i]->group != GROUP_BEGIN) continue;
+        size_t j = i + 1;
+        bool whole = true;
+        for (; j < order.size() && !(order[j]->ci == order[i]->ci && order[j]->group == GROUP_MASK); ++j)
+            if (order[j]->group != GROUP_NONE || order[j]->ci->type == "BackBufferCopy") whole = false;
+        if (!whole || j >= order.size() || j == i + 1 || !draws_something(canvas, *order[j])) continue;
+        if (r->can_mask() && adds_through_mask(canvas, order, i, j)) continue;
+        Rect2 b = group_bounds(*order[j]);
+        for (size_t k = 0; k < taken.size() && whole; ++k) {
+            Rect2 both = b.intersection(taken[k]);
+            if (both.size.x > 0 && both.size.y > 0) whole = false;
+        }
+        if (!whole) continue;
+        taken.push_back(b);
+        ahead.push_back(i);
+        masks.push_back(j);
+        i = j;
+    }
+    if (ahead.empty()) return;
+    if (!r->begin_ahead()) {
+        ahead.clear();
+        return;
+    }
+    for (size_t g = 0; g < ahead.size(); ++g)
+        for (size_t k = ahead[g] + 1; k < masks[g]; ++k) {
+            DrawItem& d = *order[k];
+            if (g_draw_skip > 0 && skip_draw(d, g_draw_skip)) continue;
+            Rect2 clip = d.has_clip ? d.clip.intersection(taken[g]) : taken[g];
+            if (clip.size.x <= 0 || clip.size.y <= 0) continue;
+            draw_item(canvas, d, 0, &clip);
+        }
+    r->end_ahead();
+}
+
+void SceneTree::draw_items(Canvas& canvas, std::vector<DrawItem>& items, bool screen) {
     std::vector<DrawItem*> order(items.size());
     for (size_t i = 0; i < items.size(); ++i) {
         items[i].seq = (int)i;
@@ -532,9 +656,18 @@ void SceneTree::draw_items(Canvas& canvas, std::vector<DrawItem>& items) {
     std::stable_sort(order.begin(), order.end(), DrawOrder());
     DrawItem* group_mask = NULL; /* the open group's mask item */
     bool masked = false;         /* ... drawn through its mask, no layer */
+    bool drawn_ahead = false;    /* ... its children drawn already (begin_ahead) */
+    size_t hires = order.size();
+    std::vector<size_t> ahead;   /* the groups drawn ahead: their beginnings */
+    if (screen && canvas.renderer()->can_hires()) {
+        Vec2 size(design_size_.x * to_screen_.x.x, design_size_.y * to_screen_.y.y);
+        hires = hires_start(canvas, order, Rect2(Vec2(0, 0), size));
+    }
     for (size_t i = 0; i < order.size(); ++i) {
         DrawItem& d = *order[i];
         int extra_flags = 0;
+        if (i == hires && canvas.renderer()->begin_hires()) draw_ahead(canvas, order, i, ahead);
+        if (drawn_ahead && d.group != GROUP_MASK) continue;
         if (d.group == GROUP_BEGIN) {
             size_t j = i + 1;
             while (j < order.size() && !(order[j]->ci == d.ci && order[j]->group == GROUP_MASK)) ++j;
@@ -545,6 +678,11 @@ void SceneTree::draw_items(Canvas& canvas, std::vector<DrawItem>& items) {
              * the children draw as usual. */
             if (group_mask || j == i + 1 || !draws_something(canvas, m)) {
                 m.ci = NULL;
+                continue;
+            }
+            if (std::find(ahead.begin(), ahead.end(), i) != ahead.end()) {
+                group_mask = &m;
+                drawn_ahead = true;
                 continue;
             }
             if (canvas.renderer()->can_mask() && adds_through_mask(canvas, order, i, j)) {
@@ -583,44 +721,52 @@ void SceneTree::draw_items(Canvas& canvas, std::vector<DrawItem>& items) {
                 masked = false;
                 continue;
             }
-            canvas.renderer()->end_group();
+            if (!drawn_ahead) canvas.renderer()->end_group();
             extra_flags = DRAW_GROUP;
         }
-        BlendMode blend = BLEND_MIX;
-        if (d.material && d.material->kind == Resource::RES_SHADER_MATERIAL && !shader_begin(canvas, d.material, d.ci)) {
-            /* Godot shaders are ported one by one (engine/scene/shaders); an
-             * unknown one is not drawn rather than drawn wrong. */
-            ++skipped["shader " + d.material->shader];
-            continue;
-        }
-        if (d.material && d.material->kind == Resource::RES_CANVAS_ITEM_MATERIAL) {
-            static const BlendMode modes[] = { BLEND_MIX, BLEND_ADD, BLEND_SUB, BLEND_MUL, BLEND_PREMULT_ALPHA };
-            int m = d.material->blend_mode;
-            blend = m >= 0 && m < 5 ? modes[m] : BLEND_MIX;
-        }
-        shader_blend(d.material, &blend);
-        canvas.set_item(d.xf, d.modulate, blend, d.ci->effective_texture_flags() | extra_flags);
-        canvas.set_clip(d.has_clip ? &d.clip : NULL);
-        g_trace_node = d.ci;
-        if (canvas.renderer()->traced()) canvas.renderer()->trace_label(trace_name(d).c_str());
-        if (g_profile_clock) {
-            double t0 = g_profile_clock();
-            d.ci->draw(canvas);
-            ProfileCost& c = profile_of(d.ci, false);
-            double ms = g_profile_clock() - t0;
-            c.draw_ms += ms;
-            c.frame_ms += ms;
-            if (d.ci->type == "GPUParticles2D" || d.ci->type == "CPUParticles2D")
-                ++g_particle_names[(d.ci->parent ? d.ci->parent->name + "/" : std::string()) + d.ci->name];
-            ++c.drawn;
-        } else {
-            d.ci->draw(canvas);
-        }
-        shader_end(canvas, d.material);
-        ++items_drawn;
+        if (drawn_ahead) canvas.renderer()->set_ahead(true);
+        draw_item(canvas, d, extra_flags, d.has_clip ? &d.clip : NULL);
+        if (drawn_ahead) canvas.renderer()->set_ahead(false);
+        drawn_ahead = false;
     }
     if (group_mask && masked) canvas.renderer()->end_mask();
-    else if (group_mask) canvas.renderer()->end_group();
+    else if (group_mask && !drawn_ahead) canvas.renderer()->end_group();
+}
+
+/* An item's own draw: its shader, blend and state set. */
+void SceneTree::draw_item(Canvas& canvas, DrawItem& d, int flags, const Rect2* clip) {
+    BlendMode blend = BLEND_MIX;
+    if (d.material && d.material->kind == Resource::RES_SHADER_MATERIAL && !shader_begin(canvas, d.material, d.ci)) {
+        /* Godot shaders are ported one by one (engine/scene/shaders); an
+         * unknown one is not drawn rather than drawn wrong. */
+        ++skipped["shader " + d.material->shader];
+        return;
+    }
+    if (d.material && d.material->kind == Resource::RES_CANVAS_ITEM_MATERIAL) {
+        static const BlendMode modes[] = { BLEND_MIX, BLEND_ADD, BLEND_SUB, BLEND_MUL, BLEND_PREMULT_ALPHA };
+        int m = d.material->blend_mode;
+        blend = m >= 0 && m < 5 ? modes[m] : BLEND_MIX;
+    }
+    shader_blend(d.material, &blend);
+    canvas.set_item(d.xf, d.modulate, blend, d.ci->effective_texture_flags() | flags);
+    canvas.set_clip(clip);
+    g_trace_node = d.ci;
+    if (canvas.renderer()->traced()) canvas.renderer()->trace_label(trace_name(d).c_str());
+    if (g_profile_clock) {
+        double t0 = g_profile_clock();
+        d.ci->draw(canvas);
+        ProfileCost& c = profile_of(d.ci, false);
+        double ms = g_profile_clock() - t0;
+        c.draw_ms += ms;
+        c.frame_ms += ms;
+        if (d.ci->type == "GPUParticles2D" || d.ci->type == "CPUParticles2D")
+            ++g_particle_names[(d.ci->parent ? d.ci->parent->name + "/" : std::string()) + d.ci->name];
+        ++c.drawn;
+    } else {
+        d.ci->draw(canvas);
+    }
+    shader_end(canvas, d.material);
+    ++items_drawn;
 }
 
 } /* namespace spire */

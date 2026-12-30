@@ -14,6 +14,15 @@ What differs from the XDK build:
   1280x720 scene, which the last pass shows through the display ramp, out = in^(2.2 / 2.5) (the
   XDK build's D3D gamma ramp; its other presets and Back + Y are gone, the hardware runs having
   settled on this one).
+- **1080p** (`spire360.ini`'s `resolution=1080`, off by default): the frame begins as ever in the
+  1280x720 scene, and at one item of the draw order (`SceneTree`'s `hires_start`: the first text
+  outside a fight's world, from its card's start, after the last effect that reads the whole
+  screen) `Renderer::begin_hires` stretches the scene over a 1920x1080 picture, where the rest
+  draws in the same coordinates. That picture takes 1632 of eDRAM's 2048 tiles, so a pass in the
+  middle of it would cost a resolve and a draw back: the masked groups after the switch are
+  drawn first, into one layer of the same size (`begin_ahead`). The display is then the output's
+  1920x1080, shown 1:1; an output of another size, interlaced or 4:3, keeps 1280x720.
+  `sharp_fights=1` switches at the fight's own first text, before the creatures' health.
 - **Its shaders are GLSL** (`engine/gfx/shaders/vk/`): `canvas.hlsl`'s pixel shader split by its
   branches, and `effects.hlsl`'s shaders as written under a few names (`tools/xsdk/vk_shaders.py`
   generates them at build time, so the HLSL stays the one source for the D3D9 and software
@@ -54,11 +63,12 @@ export XSDK=<deps>/xsdk VULKAN4XENON=<deps>/vulkan4xenon \
 tools/xsdk/build.sh
 ```
 
-xsdk gets Spire360's patches first (`xsdk/patches/`: 1280x720 scaled onto 1080i and 480i
-outputs, where xsdk otherwise keeps the kernel's 640x480 and vulkan4xenon's swapchain fails).
-`build_all.sh` applies them to its own checkout. With a checkout other projects share, make a
-patched copy of it instead (`XSDK=<copy> tools/xsdk/deps.sh`), and build with `XSDK` set to the
-copy and `V4X_XSDK` to the shared xsdk that a shared vulkan4xenon is built against.
+xsdk and vulkan4xenon get Spire360's patches first (`xsdk/patches/`: 1280x720 scaled onto 1080i
+and 480i outputs, where xsdk otherwise keeps the kernel's 640x480 and vulkan4xenon's swapchain
+fails; the output's own 1920x1080 for `resolution=1080`). `build_all.sh` applies them to its own
+checkouts. With checkouts other projects share, `DEPS=<folder> tools/xsdk/deps.sh` makes patched
+copies in a folder of their own; build with `XSDK` and `VULKAN4XENON` set to those. Without
+vulkan4xenon's patch the game builds and `resolution=1080` does nothing.
 
 The translated logic comes from `out/logic/c` (`tools/build_logic.py`, as for the XDK build).
 Spire360 follows the latest xsdk and vulkan4xenon: `build.sh` builds on whatever the checkouts

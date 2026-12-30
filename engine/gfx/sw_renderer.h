@@ -62,9 +62,19 @@ public:
     virtual void end_group();
     virtual bool begin_capture(int w, int h);
     virtual void target_size(int* w, int* h) const {
-        *w = cap_w_ ? cap_w_ : fb_.w;
-        *h = cap_w_ ? cap_h_ : fb_.h;
+        *w = cap_w_ ? cap_w_ : zoomed_ ? frame_w_ : fb_.w;
+        *h = cap_w_ ? cap_h_ : zoomed_ ? frame_h_ : fb_.h;
     }
+    /* The larger picture's size (Renderer::begin_hires); 0 0: none. */
+    void set_hires(int w, int h) {
+        hi_w_ = w;
+        hi_h_ = h;
+    }
+    virtual bool can_hires() const { return hi_w_ > 0; }
+    virtual bool begin_hires();
+    virtual bool begin_ahead();
+    virtual void end_ahead();
+    virtual void set_ahead(bool on) { group_src_ = on ? &ahead_ : &layer_; }
     virtual Texture* end_capture(Texture* reuse);
 
     const Image& framebuffer() const { return fb_; }
@@ -78,6 +88,11 @@ private:
     Image capture_; /* begin_capture's layer */
     int cap_w_, cap_h_; /* the capture's size (0: none) */
     int gx0_, gy0_, gx1_, gy1_; /* the group's pixel bounds */
+    Image ahead_;            /* begin_ahead's layer */
+    const Image* group_src_; /* what DRAW_GROUP composites: layer_ or ahead_ */
+    int hi_w_, hi_h_, frame_w_, frame_h_;
+    bool zoomed_;            /* fb_ is the larger picture (after begin_hires) */
+    float zoom_x_, zoom_y_;  /* its pixels a frame's */
     bool clip_on_;
     int cx0_, cy0_, cx1_, cy1_;
     long tris_;

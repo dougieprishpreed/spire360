@@ -1,32 +1,55 @@
 #!/usr/bin/env bash
-# Spire360's own xsdk checkout, with xsdk/patches/xsdk-*.patch on top and its libraries built; tools/xsdk/build.sh
-# then builds with XSDK pointing at it. vulkan4xenon, glslang and the toolchain stay the shared ones
-# (/opt/ctr360-xsdk in the CTR360-XSDK distro, read only: other projects build against its xsdk).
+# Spire360's own xsdk and vulkan4xenon checkouts, with xsdk/patches/ on top and their libraries built;
+# tools/xsdk/build.sh then builds with XSDK and VULKAN4XENON pointing at them. glslang and the toolchain stay the
+# shared ones (/opt/ctr360-xsdk in the CTR360-XSDK distro, read only: other projects build against its xsdk and
+# vulkan4xenon).
 #
-#   [XSDK=/opt/spire360-xsdk/deps/xsdk TOOLCHAIN=/opt/ctr360-xsdk/toolchain/bin/powerpc-xsdk-elf-] tools/xsdk/deps.sh
+#   [DEPS=/opt/spire360-xsdk/deps TOOLCHAIN=/opt/ctr360-xsdk/toolchain/bin/powerpc-xsdk-elf-] tools/xsdk/deps.sh
 #
-# The checkout starts as a clone of the shared one (or of github.com/xenosworks/xsdk where there's none) at the same
-# commit. Patches (clover360's): xsdk-interlaced-output (1280x720 scaled onto 1080i and 480i outputs, which kept the
-# kernel's 640x480 and so failed vulkan4xenon's swapchain; progressive outputs unchanged). A patch already in the
-# checkout is left as it is; one that no longer applies stops here.
+# Each checkout starts as a clone of the shared one (or of github.com/xenosworks where there's none) at the same
+# commit. Patches, in the order of their names:
+# - xsdk-interlaced-output (clover360's): 1280x720 scaled onto 1080i and 480i outputs, which kept the kernel's 640x480
+#   and so failed vulkan4xenon's swapchain; progressive outputs unchanged.
+# - xsdk-output-size, on top of it, and vulkan4xenon-output-size (isaac360's): a display of the output's own size
+#   shown 1:1, a 1080p output's 1920x1080, for a title that asks (spire360.ini's resolution=1080); 1280x720 as before
+#   for one that doesn't.
+# A checkout is matched against its HEAD with the first k patches applied and the rest are applied in order (a patch on
+# top of another can't be reverse-checked alone); other changes in it, or a patch that no longer applies, stop here.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SHARED=/opt/ctr360-xsdk/xsdk
-XSDK="${XSDK:-/opt/spire360-xsdk/deps/xsdk}"
+SHARED=/opt/ctr360-xsdk
+DEPS="${DEPS:-/opt/spire360-xsdk/deps}"
 TOOLCHAIN="${TOOLCHAIN:-/opt/ctr360-xsdk/toolchain/bin/powerpc-xsdk-elf-}"
-if [ ! -d "$XSDK/.git" ]; then
-  mkdir -p "$(dirname "$XSDK")"
-  if [ -d "$SHARED/.git" ]; then
-    git clone -q "$SHARED" "$XSDK"
-    git -C "$XSDK" checkout -q "$(git -C "$SHARED" rev-parse HEAD)"
-    git -C "$XSDK" remote set-url origin https://github.com/xenosworks/xsdk.git
-  else
-    git clone -q https://github.com/xenosworks/xsdk.git "$XSDK"
+for repo in xsdk vulkan4xenon; do
+  dir="$DEPS/$repo"
+  if [ ! -d "$dir/.git" ]; then
+    mkdir -p "$DEPS"
+    if [ -d "$SHARED/$repo/.git" ]; then
+      git clone -q "$SHARED/$repo" "$dir"
+      git -C "$dir" checkout -q --detach "$(git -C "$SHARED/$repo" rev-parse HEAD)"
+      git -C "$dir" remote set-url origin "https://github.com/xenosworks/$repo.git"
+    else
+      git clone -q "https://github.com/xenosworks/$repo.git" "$dir"
+    fi
   fi
-fi
-for p in "$ROOT"/xsdk/patches/xsdk-*.patch; do
-  git -C "$XSDK" apply --reverse --check "$p" 2>/dev/null && continue
-  git -C "$XSDK" apply "$p" || { echo "$(basename "$p") no longer applies to xsdk $(git -C "$XSDK" rev-parse --short HEAD)" >&2; exit 1; }
-  echo "applied $(basename "$p")"
+  patches=("$ROOT"/xsdk/patches/"$repo"-*.patch)
+  index="$(mktemp -u)"
+  applied=-1
+  for ((k = ${#patches[@]}; k >= 0 && applied < 0; k--)); do
+    GIT_INDEX_FILE="$index" git -C "$dir" read-tree HEAD
+    fits=1
+    for ((i = 0; i < k; i++)); do
+      GIT_INDEX_FILE="$index" git -C "$dir" apply --cached "${patches[i]}" 2>/dev/null || { fits=0; break; }
+    done
+    if [ "$fits" = 1 ] && GIT_INDEX_FILE="$index" git -C "$dir" diff --quiet; then applied=$k; fi
+  done
+  rm -f "$index"
+  head="$(git -C "$dir" rev-parse --short HEAD)"
+  [ "$applied" -ge 0 ] || { echo "$repo $head has changes other than spire360's patches" >&2; exit 1; }
+  for ((i = applied; i < ${#patches[@]}; i++)); do
+    git -C "$dir" apply "${patches[i]}" || { echo "$(basename "${patches[i]}") no longer applies to $repo $head" >&2; exit 1; }
+    echo "applied $(basename "${patches[i]}")"
+  done
 done
-make -C "$XSDK" -s -j2 TOOLCHAIN="$TOOLCHAIN" build/libxsdk.a build/host/libxsc.so
+make -C "$DEPS/xsdk" -s -j2 TOOLCHAIN="$TOOLCHAIN" build/libxsdk.a build/host/libxsc.so
+make -C "$DEPS/vulkan4xenon" -s -j2 TOOLCHAIN="$TOOLCHAIN" XSDK="$DEPS/xsdk" build/libvulkan4xenon.a

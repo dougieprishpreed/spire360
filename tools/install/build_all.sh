@@ -150,6 +150,22 @@ fetch() {
   fi
 }
 
+# xsdk/patches/<repo>-*.patch on a checkout just fetched
+patch_source() {
+  local repo="$1" p
+  for p in "$ROOT"/xsdk/patches/"$repo"-*.patch; do
+    [ -f "$p" ] || continue
+    if git -C "$SRC/$repo" apply --reverse --check --exclude=TODO.md --exclude='docs/*' "$p" 2>/dev/null; then
+      continue
+    fi
+    if git -C "$SRC/$repo" apply --exclude=TODO.md --exclude='docs/*' "$p"; then
+      echo "$repo: applied $(basename "$p")"
+    else
+      echo "$repo: $(basename "$p") does not apply to $(git -C "$SRC/$repo" rev-parse --short HEAD); building without it"
+    fi
+  done
+}
+
 stage_packages() {
   local sudo=""
   [ "$(id -u)" = 0 ] || sudo=sudo
@@ -162,23 +178,19 @@ stage_packages() {
 
 stage_sources() {
   fetch https://github.com/xenosworks/xsdk.git "$SRC/xsdk"
-  # Spire360's changes to xsdk (xsdk/patches/: 1280x720 scaled onto 1080i and 480i outputs, where xsdk keeps
-  # the kernel's 640x480 and vulkan4xenon's swapchain fails). Their notes (TODO.md, docs/) are left out, which
-  # xsdk's own commits change most. One that no longer applies to xsdk's latest is skipped with a warning (xsdk
-  # may have taken it in).
-  local p
-  for p in "$ROOT"/xsdk/patches/xsdk-*.patch; do
-    [ -f "$p" ] || continue
-    if git -C "$SRC/xsdk" apply --reverse --check --exclude=TODO.md --exclude='docs/*' "$p" 2>/dev/null; then
-      continue
-    fi
-    if git -C "$SRC/xsdk" apply --exclude=TODO.md --exclude='docs/*' "$p"; then
-      echo "xsdk: applied $(basename "$p")"
-    else
-      echo "xsdk: $(basename "$p") does not apply to $(git -C "$SRC/xsdk" rev-parse --short HEAD); building without it"
-    fi
-  done
+  # Spire360's changes to xsdk and vulkan4xenon (xsdk/patches/: 1280x720 scaled onto 1080i and 480i outputs, where
+  # xsdk keeps the kernel's 640x480 and vulkan4xenon's swapchain fails; a 1080p output's own size for
+  # spire360.ini's resolution=1080). Their notes (TODO.md, docs/) are left out, which the projects' own commits
+  # change most. One that no longer applies to the latest is skipped with a warning (it may have been taken in, or
+  # the game is built without what it brings).
+  patch_source xsdk
   fetch https://github.com/xenosworks/vulkan4xenon.git "$SRC/vulkan4xenon"
+  # (vulkan4xenon's calls xsdk's: without that one it would not build)
+  if grep -q XSDK_DISPLAY_OUTPUT "$SRC/xsdk/include/xsdk/display.h"; then
+    patch_source vulkan4xenon
+  else
+    echo "vulkan4xenon: built without the 1920x1080 display (resolution=1080 then does nothing)"
+  fi
   fetch https://github.com/xenosworks/glslang-xenon.git "$SRC/glslang-xenon" xenon
 }
 

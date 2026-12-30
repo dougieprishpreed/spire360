@@ -191,7 +191,8 @@ static const bool RELEASE = true;
 static const bool RELEASE = false;
 #endif
 static bool g_trace_loads = false, g_profile = false, g_diagnostics = !RELEASE;
-static int g_workers = 3, g_fps = 0;
+static int g_workers = 3, g_fps = 0, g_resolution = 720;
+static bool g_sharp_fights = false;
 static void read_ini(const char* path, std::vector<std::string>& env) {
     FILE* f = fopen(path, "rb");
     if (!f) return;
@@ -218,6 +219,12 @@ static void read_ini(const char* path, std::vector<std::string>& env) {
             g_workers = atoi(val.c_str());
             logf("spire360.ini: workers %d", g_workers);
             continue;
+        } else if (key == "resolution") {
+            g_resolution = atoi(val.c_str());
+            logf("spire360.ini: resolution %d", g_resolution);
+            continue;
+        } else if (key == "sharp_fights") {
+            g_sharp_fights = on;
         } else if (key == "fps") {
             g_fps = atoi(val.c_str());
             logf("spire360.ini: fps %d", g_fps);
@@ -643,7 +650,13 @@ int main() {
     }
 #endif
     double started = now_ms();
+    std::vector<std::string> debug_env;
+    read_ini("game:/spire360.ini", debug_env);
     VkRenderer* renderer = VkRenderer::create();
+    /* resolution=1080: the text, cards and menus over the 1280x720 frame
+     * at a 1080p output's own pixels (Renderer::begin_hires) */
+    if (g_resolution == 1080) renderer->want_hires(1920, 1080);
+    SceneTree::set_sharp_fights(g_sharp_fights);
     std::string err;
     if (!renderer->init(1280, 720, true, &err)) {
         logf("renderer: %s", err.c_str());
@@ -659,12 +672,12 @@ int main() {
     logf("pack: %u entries, game version %s (%.0f ms after start)", (unsigned)pack.count(), pack.game_version().c_str(),
          now_ms() - started);
     log_memory("at start");
-    std::vector<std::string> debug_env;
-    read_ini("game:/spire360.ini", debug_env);
     set_log_diagnostics(g_diagnostics);
     if (!RELEASE || g_diagnostics) logf("diagnostics %s", g_diagnostics ? "on" : "off");
     renderer->set_gamma(DISPLAY_GAMMA, false);
-    renderer->set_timing(g_profile);
+    /* two time stamps a frame: the frames' GPU time, for the log and, with
+     * the 1080p picture, for the pacing */
+    renderer->set_timing(g_profile || g_diagnostics || renderer->can_hires());
     std::vector<const char*> debug_ptrs;
     for (size_t i = 0; i < debug_env.size(); ++i) debug_ptrs.push_back(debug_env[i].c_str());
     double t0 = now_ms();
@@ -912,7 +925,9 @@ int main() {
         /* the frame's work before the present (a frame over 16.7 ms misses
          * a vertical blank) */
         double work = update_ms + (f2 - f0);
-        if (pace_frame(renderer, work) == 2) ++paced30;
+        /* (the 1080p picture's frames can fit the CPU and not the GPU) */
+        double paced = renderer->can_hires() && renderer->last_frame_gpu_ms() > work ? renderer->last_frame_gpu_ms() : work;
+        if (pace_frame(renderer, paced) == 2) ++paced30;
         renderer->present();
         double f3 = now_ms();
         g_frame_end_ms = f3;
@@ -1081,6 +1096,8 @@ int main() {
             if (g_profile) {
                 logf("draw calls: %.2f ms setting their state, %.2f ms recording them per frame", state_ms / frames,
                      submit_ms / frames);
+            }
+            if (g_profile || g_diagnostics) {
                 VkRenderer::FrameStats fs;
                 renderer->take_frame_stats(&fs);
                 if (fs.frames > 0)

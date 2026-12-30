@@ -43,6 +43,11 @@ public:
      * off, 0: everything drawn. */
     enum { SKIP_TEXT = 1, SKIP_PARTICLES = 2, SKIP_SPINE = 4, SKIP_BACKGROUND = 8, SKIP_SHADERS = 16, SKIP_IMAGES = 32 };
     static void set_draw_skip(int mask);
+    /* With a renderer that has a larger picture (Renderer::begin_hires, the
+     * console's 1080p output): a fight's creatures, their health and intents
+     * and the effects over them drawn at its size too, not the cards, the
+     * text and the menus over them alone. */
+    static void set_sharp_fights(bool on);
 
     void layout(int passes = 3);
     /* One frame of time for every node (particles, animations), dt in s
@@ -66,7 +71,9 @@ private:
     void process_node(Node* n, double dt);
     void collect(Node* n, const Xform2D& xf, const Color& mod, int z, const Rect2* clip, MaterialRes* mat,
                  bool in_group, std::vector<DrawItem>& out);
-    void draw_items(Canvas& canvas, std::vector<DrawItem>& items);
+    void draw_items(Canvas& canvas, std::vector<DrawItem>& items, bool screen);
+    void draw_item(Canvas& canvas, DrawItem& d, int flags, const Rect2* clip);
+    void draw_ahead(Canvas& canvas, std::vector<DrawItem*>& order, size_t from, std::vector<size_t>& ahead);
     void render_viewport(Canvas& canvas, class SubViewport* vp);
     std::vector<class SubViewport*> viewports_; /* found by collect */
 
