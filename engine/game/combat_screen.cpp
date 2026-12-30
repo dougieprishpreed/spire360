@@ -1207,6 +1207,7 @@ void CombatScreen::layout_hand(bool snap) {
         int i = act[(size_t)k];
         Holder& h = holders_[i];
         if (i == play_card_) continue; /* centred by begin_play */
+        bool lift = false;
         /* the game's hand holds 10 at most; more holders here is a stale
          * one, never a read past the layout tables */
         int row = n <= 10 ? n - 1 : 9, col = k < 10 ? k : 9;
@@ -1218,6 +1219,7 @@ void CombatScreen::layout_hand(bool snap) {
             angle = 0;
             sc = 1;
             h.node->z_index = 1;
+            lift = true;
         } else if (focus >= 0) {
             int dist = k < focus ? focus - k : k - focus;
             float push = 100.0f * (1.0f - minf(1.0f, (float)dist / 4.0f));
@@ -1226,6 +1228,14 @@ void CombatScreen::layout_hand(bool snap) {
         h.to_pos = Vec2(x, y);
         h.to_angle = angle;
         h.to_scale = sc;
+        if (lift && !snap) {
+            /* RefreshLayout: the focused card up, straight and full size at
+             * once (SetAngleInstantly, SetScaleInstantly, its Position.Y);
+             * only its x eases */
+            h.pos.y = y;
+            h.angle = 0;
+            h.scale = 1;
+        }
         if (snap) {
             h.pos = h.to_pos;
             h.angle = angle;
@@ -2671,7 +2681,22 @@ void CombatScreen::update_decision(const Json& d, bool finishing) {
     phase_mark("fight: tips");
 }
 
-void CombatScreen::show_aftermath(const Json& player) {
+void CombatScreen::lift_creatures(Node* box) {
+    std::vector<Creature*> list;
+    list.push_back(&player_);
+    if (osty_.node) list.push_back(&osty_);
+    for (size_t i = 0; i < pets_.size(); ++i) list.push_back(&pets_[i]);
+    for (size_t i = 0; i < enemies_.size(); ++i)
+        if (i >= enemy_who_.size() || !is_dying(enemy_who_[i])) list.push_back(&enemies_[i]);
+    for (size_t i = 0; i < list.size(); ++i) {
+        Creature& c = *list[i];
+        if (!c.node || !c.node->visible || !c.visuals) continue;
+        reparent(c.visuals, box);
+        tweens_.tween(&c.node->modulate.a, 0.0f, 0.5f);
+    }
+}
+
+void CombatScreen::show_aftermath(const Json& player, bool lost) {
     aftermath_ = true;
     hide(find_named(root_, "CombatUi"));
     if (player.is_object()) {
@@ -2680,7 +2705,9 @@ void CombatScreen::show_aftermath(const Json& player) {
         refresh_state(player_, true);
         make_powers(player_, Json());
     }
-    for (size_t i = 0; i < enemies_.size(); ++i)
+    /* a lost fight's enemies stay (they are lifted over the game over
+     * screen's backstop) */
+    for (size_t i = 0; !lost && i < enemies_.size(); ++i)
         if (i >= enemy_who_.size() || !is_dying(enemy_who_[i])) hide(enemies_[i].node);
     for (size_t i = 0; i < ghosts_.size(); ++i)
         if (!is_dying(ghosts_[i].who)) hide(ghosts_[i].c.node);

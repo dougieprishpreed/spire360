@@ -88,14 +88,17 @@ bool decode_texture_level(int format, int w, int h, const u8* data, size_t size,
         return true;
     }
     int bw = (w + 3) / 4, bh = (h + 3) / 4;
-    size_t bsize = format == TEX_DXT1 ? 8 : 16;
-    if (size < (size_t)bw * bh * bsize) return false;
+    size_t bsize = (size_t)tex_block_bytes(format);
+    if (!bsize || size < (size_t)bw * bh * bsize) return false;
     u8 px[16][4];
     for (int by = 0; by < bh; ++by)
         for (int bx = 0; bx < bw; ++bx) {
             const u8* b = data + ((size_t)by * bw + bx) * bsize;
             if (format == TEX_DXT1) {
                 bc1_colors(b, false, px);
+            } else if (format == TEX_BC4) {
+                bc3_alpha(b, px);
+                for (int i = 0; i < 16; ++i) px[i][0] = px[i][1] = px[i][2] = px[i][3];
             } else {
                 bc1_colors(b + 8, true, px);
                 bc3_alpha(b, px);

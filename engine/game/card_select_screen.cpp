@@ -131,12 +131,8 @@ Node* CardSelectScreen::build(const Json& d, std::string* error) {
         root->add_child(overlay_behind(background_));
         background_ = NULL;
     }
-    /* The overlays' shared backstop (its colour is in run.tscn, not in the
-     * bundles). */
-    ColorRect* back = (ColorRect*)SceneLibrary::create_node("ColorRect");
-    back->name = "OverlayBackstop";
-    back->anchor[SIDE_RIGHT] = back->anchor[SIDE_BOTTOM] = 1;
-    back->color = Color(0, 0, 0, 0.7f);
+    /* UseSharedBackstop */
+    ColorRect* back = overlay_backstop(!overlay_was_open());
     root->add_child(back);
 
     row_ = kind_ == "choose_a_card";

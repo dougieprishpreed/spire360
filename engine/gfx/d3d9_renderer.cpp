@@ -1,6 +1,7 @@
 #include "d3d9_renderer.h"
 
 #include "../core/pack.h"
+#include "image.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -226,6 +227,22 @@ static D3DFORMAT d3d_format(int f) {
 }
 
 Texture* D3D9Renderer::create_texture(const TextureData& d) {
+    if (d.format == TEX_BC4 && !d.levels.empty()) {
+        /* no such format read as (r, r, r, r) here: decoded to ARGB8 */
+        Image px;
+        if (d.levels[0].empty() || !decode_texture_level(d.format, d.width, d.height, &d.levels[0][0], d.levels[0].size(), px, false))
+            return NULL;
+        TextureData wide;
+        wide.format = TEX_ARGB8;
+        wide.flags = d.flags;
+        wide.width = d.width;
+        wide.height = d.height;
+        wide.orig_width = d.orig_width;
+        wide.orig_height = d.orig_height;
+        wide.levels.assign(1, std::vector<u8>((size_t)d.width * d.height * 4));
+        for (int y = 0; y < d.height; ++y) memcpy(&wide.levels[0][(size_t)y * d.width * 4], px.at(0, y), (size_t)d.width * 4);
+        return create_texture(wide);
+    }
     D3D9Texture* t = new D3D9Texture();
     t->width = d.width;
     t->height = d.height;

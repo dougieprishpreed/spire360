@@ -1,4 +1,5 @@
 #include "menu_flow.h"
+#include "menu_fade.h"
 #include "../audio/game_audio.h"
 
 #include "../scene/node.h"
@@ -49,6 +50,9 @@ MenuFlow::MenuFlow(SceneLibrary* lib, SceneTree* tree, GameClient* game, const s
     tutorials_node_ = NULL;
     ascension_ = NULL;
     ascension_node_ = NULL;
+    continuing_ = false;
+    fade_ = new MenuFade();
+    tree_->root()->add_child(fade_);
     /* SettingsSave.Language (LocManager.Initialize); English when none */
     const Json saved = Loc::settings_save();
     if (saved["language"].is_string()) Loc::set_language(saved["language"].str());
@@ -165,7 +169,11 @@ MenuFlow::~MenuFlow() {
     title_->detach();
     delete title_;
     delete chars_;
+    if (fade_->parent) fade_->parent->remove_child(fade_);
+    delete fade_;
 }
+
+bool MenuFlow::fading() const { return fade_->active(); }
 
 void MenuFlow::note(const std::string& e) { event_ = event_.empty() ? e : event_ + "; " + e; }
 
@@ -185,6 +193,8 @@ void MenuFlow::show_title() {
     if (menu_ready_) title_->set_menu(menu_);
     title_->set_covered(false);
     if (lib_->audio()) lib_->audio()->menu();
+    /* NMainMenu._Ready: Transition.FadeIn(2) */
+    fade_->start_in();
     tree_->layout();
 }
 
@@ -249,6 +259,7 @@ void MenuFlow::embark() {
     else game_->start_game_run(chars_->character(), chars_->ascension(), game_->run_seed());
     begin_run();
     embarking_ = true;
+    continuing_ = false;
 }
 
 /* The submenu over the title goes; the title takes the pad again. */
@@ -348,6 +359,7 @@ void MenuFlow::handle_answer(const Json& a) {
             starting_ = false;
             if (embark_share_ >= 0) lib_->set_warm_share(embark_share_);
             embark_share_ = -1;
+            if (embarking_) game_->end_embark_wipe();
             if (screen_ == CHARACTERS) close_screen();
             title_->set_covered(false);
             game_->request("{\"cmd\":\"main_menu\"}");
@@ -356,7 +368,9 @@ void MenuFlow::handle_answer(const Json& a) {
 }
 
 bool MenuFlow::update(const PadState& in) {
-    PadState pad = in;
+    /* NTransition's MouseFilter Stop while it goes black and is */
+    PadState pad = fade_->blocks() ? PadState() : in;
+    fade_->set_waiting(!menu_ready_);
     /* The logic's answers to the menus. */
     Json answer;
     while (game_->take_answer(&answer)) handle_answer(answer);
@@ -401,7 +415,18 @@ bool MenuFlow::update(const PadState& in) {
             run_released_ = true;
             release_run(true);
         }
-        if (game_->menu_requested()) {
+        if (game_->menu_requested() && !fade_->out()) {
+            /* NPauseMenu.CloseToMenu and the game over screen's Main Menu:
+             * NRunMusicController.StopMusic, then FadeOut */
+            if (lib_->audio()) lib_->audio()->stop_music();
+            fade_->start_out();
+            /* the profile's menu comes again (Save and Quit's answer, read
+             * next, while it fades; after a game over return_to_menu's):
+             * the title's buttons wait for it */
+            menu_ready_ = false;
+            if (title_node_) title_->forget_menu();
+        }
+        if (game_->menu_requested() && !fade_->running_out()) {
             /* Back to the main menu: after a game over the run is let go
              * here (Save and Quit has done it already). */
             bool over = game_->game_over();
@@ -416,10 +441,6 @@ bool MenuFlow::update(const PadState& in) {
             run_released_ = true;
             if (over) game_->request("{\"cmd\":\"return_to_menu\"}");
             close_screen();
-            /* the profile's menu comes again (return_to_menu's answer, or
-             * Save and Quit's, read next): the buttons wait for it */
-            menu_ready_ = false;
-            if (title_node_) title_->forget_menu();
             show_title();
             note("main menu");
             if (timeline) open_timeline();
@@ -434,10 +455,19 @@ bool MenuFlow::update(const PadState& in) {
             TitleScreen::Action a = title_->input(pad);
             if (a == TitleScreen::QUIT) quit_ = true;
             else if (a == TitleScreen::CONTINUE) {
+                /* NMainMenu.OnContinueButtonPressedAsync: StopMusic, the
+                 * character's transition sound and its FadeOut; the run
+                 * loads behind the black */
                 note("continue");
+                std::string who = menu_["run"]["character"].str();
+                if (!who.empty()) {
+                    if (lib_->audio()) lib_->audio()->stop_music();
+                    game_->embark_wipe(who);
+                }
                 game_->continue_run();
                 begin_run();
-                embarking_ = false;
+                embarking_ = !who.empty();
+                continuing_ = true;
             } else if (a == TitleScreen::ABANDON) {
                 confirm_ = new ConfirmPopup(lib_);
                 screen_node_ = confirm_->build(&err);
@@ -640,7 +670,7 @@ bool MenuFlow::update(const PadState& in) {
     if (starting_ && embarking_ && !game_->embark_wiping() && embark_share_ < 0) {
         embark_share_ = lib_->warm_share();
         lib_->set_warm_share(EMBARK_WARM_MS);
-        if (game_->decision_count() == decisions_seen_) game_->warm_run_start();
+        if (!continuing_ && game_->decision_count() == decisions_seen_) game_->warm_run_start();
     }
     /* The run's first screen behind the black until the run's sets
      * (PreloadManager.LoadRunAssets) and its act's music are read: it faded

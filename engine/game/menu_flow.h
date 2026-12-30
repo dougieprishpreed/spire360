@@ -36,6 +36,8 @@ public:
     bool in_run() const { return in_run_; }
     /* The intro logo still playing (the title comes after it). */
     bool in_logo() const { return logo_ != NULL; }
+    /* NTransition's fade to or from the main menu runs. */
+    bool fading() const;
     /* A run was asked for and has not shown its first screen yet. */
     bool starting() const { return starting_; }
     /* The last main menu answer (null before the logic's). */
@@ -81,9 +83,8 @@ private:
     Screen screen_;
     Json menu_;
     int chars_version_, decisions_seen_;
-    /* frames the run's first screen has waited for the warm-up (behind
-     * the embark wipe only: a continued run has none, so it does not wait
-     * with the title still up) */
+    /* frames the run's first screen has waited for the warm-up behind the
+     * embark wipe */
     int embark_wait_;
     /* the warm-up's share per frame before the embark's black raised it */
     double embark_share_;
@@ -101,6 +102,9 @@ private:
      * title waits (after the logo, on black) for the logic's first
      * main_menu answer, or its error when there is no profile. */
     bool menu_ready_, title_waiting_;
+    /* a saved run read (its embark wipe is the title's Continue) */
+    bool continuing_;
+    class MenuFade* fade_;
     std::string last_character_, event_;
 };
 

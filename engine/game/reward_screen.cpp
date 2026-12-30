@@ -22,6 +22,9 @@ static const float HOVER_SCALE = 1.0f;
 /* The card row's place is in card_reward_selection_screen.tscn (not in
  * the bundles yet): between the banner (bottom ~346) and the alternatives
  * (top 862). */
+/* RefreshOptions / NCardHolder.SetClickable: the cards take no press for
+ * the entrance's first 0.35 s. */
+static const double CLICK_DELAY = 0.35;
 static const float CARD_ROW_X = 960.0f, CARD_ROW_Y = 590.0f;
 
 /* A node taken out of a scene that is then freed: its nodes no longer
@@ -34,6 +37,8 @@ static void disown(Node* n, Node* root) {
 CardRewardScreen::CardRewardScreen(SceneLibrary* lib)
     : lib_(lib), background_(NULL), focus_(0), can_skip_(true), alternative_(-1), inspect_(NULL), inspect_node_(NULL) {
     root_ = NULL;
+    open_t_ = 0;
+    again_ = false;
 }
 
 /* The inspect node is under root_, freed with it by the owner. */
@@ -49,11 +54,8 @@ Node* CardRewardScreen::build(const Json& d, std::string* error) {
         root->add_child(overlay_behind(background_));
         background_ = NULL;
     }
-    /* The overlays' shared backstop (run.tscn: colour not in the bundles). */
-    ColorRect* back = (ColorRect*)SceneLibrary::create_node("ColorRect");
-    back->name = "OverlayBackstop";
-    back->anchor[SIDE_RIGHT] = back->anchor[SIDE_BOTTOM] = 1;
-    back->color = Color(0, 0, 0, 0.7f);
+    /* UseSharedBackstop */
+    ColorRect* back = overlay_backstop(!overlay_was_open());
     root->add_child(back);
 
     Control* ui = full_rect_control("UI");
@@ -134,6 +136,31 @@ Node* CardRewardScreen::build(const Json& d, std::string* error) {
         holders_[(size_t)focus_]->scale = Vec2(HOVER_SCALE, HOVER_SCALE);
         tweens_.clear();
     }
+    /* RefreshOptions: the cards out from the row's centre (0.5 s, Expo
+     * Out) and from black (1 s, Cubic Out) */
+    for (size_t i = 0; i < holders_.size(); ++i) {
+        Control* h = holders_[i];
+        tweens_.tween_from(&h->offset[SIDE_LEFT], 0, h->offset[SIDE_LEFT], 0.5f, TRANS_EXPO, EASE_OUT);
+        tweens_.tween_from(&h->offset[SIDE_RIGHT], 0, h->offset[SIDE_RIGHT], 0.5f, TRANS_EXPO, EASE_OUT);
+        tweens_.tween_from(&h->modulate.r, 0, 1, 1.0f, TRANS_CUBIC, EASE_OUT);
+        tweens_.tween_from(&h->modulate.g, 0, 1, 1.0f, TRANS_CUBIC, EASE_OUT);
+        tweens_.tween_from(&h->modulate.b, 0, 1, 1.0f, TRANS_CUBIC, EASE_OUT);
+    }
+    open_t_ = 0;
+    if (!again_) {
+        /* NCommonBanner.AnimateIn (0.4 s: alpha Expo Out, up from 50 px
+         * below Back Out); AfterOverlayOpened: the alternatives down from
+         * 50 px above (0.5 s, Back Out) */
+        if (banner && banner->is_control()) {
+            Control* b = (Control*)banner;
+            b->modulate.a = 0;
+            tweens_.tween(&b->modulate.a, 1.0f, 0.4f, TRANS_EXPO, EASE_OUT);
+            slide_y(b, 50, 0.4f);
+        }
+        if (row_alt && row_alt->is_control()) slide_y((Control*)row_alt, -50, 0.5f);
+    } else {
+        open_t_ = CLICK_DELAY;
+    }
     (void)error;
     return root;
 }
@@ -155,7 +182,18 @@ void CardRewardScreen::focus(int i) {
     tips_.show_for_card(lib_, root_, h, decision_["cards"][(size_t)i]["tips"]);
 }
 
-std::string CardRewardScreen::input(const PadState& pad) {
+/* In from dy away, Back Out. */
+void CardRewardScreen::slide_y(Control* c, float dy, float seconds) {
+    float top = c->offset[SIDE_TOP], bottom = c->offset[SIDE_BOTTOM];
+    c->offset[SIDE_TOP] = top + dy;
+    c->offset[SIDE_BOTTOM] = bottom + dy;
+    tweens_.tween_from(&c->offset[SIDE_TOP], top + dy, top, seconds, TRANS_BACK, EASE_OUT);
+    tweens_.tween_from(&c->offset[SIDE_BOTTOM], bottom + dy, bottom, seconds, TRANS_BACK, EASE_OUT);
+}
+
+std::string CardRewardScreen::input(const PadState& in) {
+    PadState pad = in;
+    if (open_t_ < CLICK_DELAY) pad.pressed &= ~(unsigned)(PadState::A | PadState::Y);
     if (inspect_) {
         if (!inspect_->input(pad)) {
             if (inspect_node_->parent) inspect_node_->parent->remove_child(inspect_node_);
@@ -211,6 +249,7 @@ std::string CardRewardScreen::input(const PadState& pad) {
 }
 
 void CardRewardScreen::frame(double dt) {
+    open_t_ += dt;
     tweens_.update(dt);
     tips_.frame();
 }

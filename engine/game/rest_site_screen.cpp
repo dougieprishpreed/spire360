@@ -178,6 +178,7 @@ Node* RestSiteScreen::build(const Json& d, std::string* error) {
     Node* who = instance(lib_, "scenes/rest_site/characters/" + character + "_rest_site.tscn");
     if (who && !character_boxes_.empty()) {
         character_boxes_[0]->add_child(who);
+        player_node_ = who;
         int act = d["context"]["act"].i(1);
         const char* anim = act >= 3 ? "glory_loop" : act == 2 ? "hive_loop" : "overgrowth_loop";
         for (size_t i = 0; i < who->children.size(); ++i) {

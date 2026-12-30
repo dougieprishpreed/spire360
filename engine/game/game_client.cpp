@@ -919,7 +919,7 @@ Node* GameClient::overlay_background(const Json& d, bool aftermath) {
     const std::string& rt = d["context"]["room_type"].str();
     bool in_fight = rt == "Monster" || rt == "Elite" || rt == "Boss";
     if (room_ && room_->root_node() && !room_->root_node()->parent) {
-        if (aftermath) room_->show_aftermath(d["player"]);
+        if (aftermath) room_->show_aftermath(d["player"], d["decision"].str() == "game_over" && !d["victory"].b());
         return room_->root_node();
     }
     /* a selection during a fight carries the fight as it is (the hand it
@@ -960,7 +960,7 @@ Node* GameClient::overlay_background(const Json& d, bool aftermath) {
     if (rt == "Shop" && !last_shop_.is_null()) {
         /* The card removal: over the shop, its inventory open. */
         ShopScreen* sh = new ShopScreen(lib_);
-        sh->set_state(true, "removal", 0);
+        sh->set_state(!aftermath, "removal", 0);
         sh->set_behind();
         behind_ = sh;
         Node* n = behind_->build(last_shop_, &err);
@@ -1370,6 +1370,8 @@ void GameClient::show(const Json& d) {
             now["room_type"] == was["room_type"])
             collect_loops(screen_, anim_path("", screen_, 0));
     }
+    set_overlay_was_open(prev_kind == "rewards" || prev_kind == "card_reward" || prev_kind == "card_select" ||
+                         prev_kind == "bundle_select");
     decision_ = d;
     choices_ = choices(d);
     focus_ = 0;
@@ -1433,6 +1435,7 @@ void GameClient::show(const Json& d) {
         /* Over the room (the fight's or the event's). */
         CardRewardScreen* s = new CardRewardScreen(lib_);
         s->set_background(overlay_background(d, true));
+        s->set_again(prev_kind == "card_reward");
         ported_ = s;
         screen_ = s->build(d, &err);
         if (!screen_) {
@@ -1673,6 +1676,11 @@ void GameClient::show(const Json& d) {
     }
     if (transition_ && transition_->parent) {
         tree_->root()->remove_child(transition_); tree_->root()->add_child(transition_);
+    }
+    if (kind == "game_over" && ported_) {
+        /* laid out first: the characters go where they stand on screen */
+        tree_->layout();
+        ((GameOverScreen*)ported_)->lift_creatures(room_, behind_);
     }
     refresh_plain_screen();
 }
@@ -2027,6 +2035,7 @@ void GameClient::close_pause() {
 
 /* The pause menu's input while it is open; true when it took the pad. */
 bool GameClient::pause_input(const PadState& pad) {
+    if (quitting_ || (menu_requested_ && pause_)) return true;
     if (settings_input(pad)) return true;
     if (confirm_) {
         /* NAbandonRunConfirmPopup (the pause menu's Give Up, Trial's Double
@@ -2073,9 +2082,10 @@ bool GameClient::pause_input(const PadState& pad) {
         }
     } else if (a == PauseMenu::SAVE_AND_QUIT) {
         /* NPauseMenu.CloseToMenu: the run was saved as its room was
-         * entered; the logic lets it go and answers with the menu. */
-        close_pause();
-        if (lib_->audio()) lib_->audio()->menu();
+         * entered; the logic lets it go and answers with the menu. The
+         * menu stays, its buttons off, as the screen fades (clear_screen
+         * closes it). */
+        if (lib_->audio()) lib_->audio()->stop_music();
         quitting_ = true;
         send("{\"cmd\":\"return_to_menu\"}");
     }

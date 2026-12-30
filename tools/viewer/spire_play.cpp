@@ -846,7 +846,7 @@ int main(int argc, char** argv) {
 #ifdef SPIRE_DEBUG_HEAP
             debug_heap_check(4096);
 #endif
-            if (!flow->in_logo()) ++idle;
+            if (!flow->in_logo() && !flow->fading()) ++idle;
             /* --load-trace: every frame drawn (the textures load as drawn) */
             if (load_trace) trace_frame(tree, sw, canvas, scale, 0, now_ms());
             for (size_t s = 0; s < shots_at.size(); ++s)
@@ -856,7 +856,7 @@ int main(int argc, char** argv) {
                     sw.end();
                     write_png(format("%s/frame_%04d.png", out_dir.c_str(), frame).c_str(), sw.framebuffer());
                 }
-            if (flow->in_run() || flow->starting() || game.busy() || flow->in_logo()) quiet = 0;
+            if (flow->in_run() || flow->starting() || game.busy() || flow->in_logo() || flow->fading()) quiet = 0;
             else ++quiet;
             /* A shot of the first settled menu, then 45 frames after each
              * press (--pad-run's too). */

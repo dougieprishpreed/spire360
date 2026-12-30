@@ -8,6 +8,8 @@ at their original size in layout units). Formats:
     DXT5    with alpha, 1 byte/pixel
     ARGB8   small textures, where block artefacts would be large relative to
             the image (<= 1024 pixels after scaling), 4 bytes/pixel
+    BC4     one channel, 0.5 byte/pixel, read back as (r, r, r, r): the
+            East Asian fonts' distance fields
 
 Resampling is done on premultiplied alpha, so transparent pixels' colours
 (which Godot's importer fills with neighbours) do not bleed into edges. A
@@ -22,8 +24,8 @@ from PIL import Image
 
 from . import ctex
 
-FMT_DXT1, FMT_DXT5, FMT_ARGB8 = 1, 2, 3
-FORMAT_NAMES = {FMT_DXT1: "DXT1", FMT_DXT5: "DXT5", FMT_ARGB8: "ARGB8"}
+FMT_DXT1, FMT_DXT5, FMT_ARGB8, FMT_BC4 = 1, 2, 3, 4
+FORMAT_NAMES = {FMT_DXT1: "DXT1", FMT_DXT5: "DXT5", FMT_ARGB8: "ARGB8", FMT_BC4: "BC4"}
 SMALL_PIXELS = 1024
 
 
@@ -68,6 +70,8 @@ def encode(rgba, fmt):
     p = _pad4(rgba)
     h, w = p.shape[:2]
     data = p.tobytes()
+    if fmt == FMT_BC4:
+        return etcpak.compress_bc4(data, w, h)  # the red channel
     return etcpak.compress_bc1(data, w, h) if fmt == FMT_DXT1 else etcpak.compress_bc3(data, w, h)
 
 
@@ -107,6 +111,8 @@ def decode_console(t, level=0):
     if t.format == FMT_ARGB8:
         return np.frombuffer(data, np.uint8).reshape(h, w, 4)[..., [2, 1, 0, 3]]
     pw, ph = (w + 3) // 4 * 4, (h + 3) // 4 * 4
-    fn = t2d.decode_bc1 if t.format == FMT_DXT1 else t2d.decode_bc3
+    fn = {FMT_DXT1: t2d.decode_bc1, FMT_DXT5: t2d.decode_bc3, FMT_BC4: t2d.decode_bc4}[t.format]
     bgra = np.frombuffer(fn(bytes(data), pw, ph), np.uint8).reshape(ph, pw, 4)
+    if t.format == FMT_BC4:
+        return np.ascontiguousarray(np.repeat(bgra[:h, :w, 2:3], 4, axis=2))
     return np.ascontiguousarray(bgra[:h, :w, [2, 1, 0, 3]])

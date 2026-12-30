@@ -15,7 +15,7 @@ struct Image {
     const u8* at(int x, int y) const { return &px[((size_t)y * w + x) * 4]; }
 };
 
-/* Decodes one level (format TEX_DXT1/TEX_DXT5/TEX_ARGB8, PC block order)
+/* Decodes one level (format TEX_DXT1/TEX_DXT5/TEX_ARGB8/TEX_BC4, PC block order)
  * into an image of w x h, premultiplied unless asked not to (data textures). */
 bool decode_texture_level(int format, int w, int h, const u8* data, size_t size, Image& out, bool premultiply = true);
 

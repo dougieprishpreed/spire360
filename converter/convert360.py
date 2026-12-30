@@ -30,9 +30,8 @@ import urllib.request
 import zipfile
 
 # The languages whose characters the fonts keep: tools/install/build_all.sh's
-# list (every language the game has but Chinese, Japanese and Korean, whose
-# glyphs would take 100-220 MB each of the console's memory)
-LANGUAGES = "eng,deu,esp,fra,ind,ita,pol,ptb,rus,spa,tha,tur"
+# list (every language the game has)
+LANGUAGES = "eng,deu,esp,fra,ind,ita,jpn,kor,pol,ptb,rus,spa,tha,tur,zhs,zht"
 FOLDER = "spire360"
 FATX_NAME = 42
 

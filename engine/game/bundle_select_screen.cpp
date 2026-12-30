@@ -52,10 +52,7 @@ Node* BundleSelectScreen::build(const Json& d, std::string* error) {
         background_ = NULL;
     }
     /* UseSharedBackstop. */
-    ColorRect* back = (ColorRect*)SceneLibrary::create_node("ColorRect");
-    back->name = "OverlayBackstop";
-    back->anchor[SIDE_RIGHT] = back->anchor[SIDE_BOTTOM] = 1;
-    back->color = Color(0, 0, 0, 0.7f);
+    ColorRect* back = overlay_backstop(!overlay_was_open());
     root->add_child(back);
     Node* screen = instance(lib_, "scenes/screens/card_selection/choose_a_bundle_selection_screen.tscn");
     if (!screen) {

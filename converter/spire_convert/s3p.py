@@ -24,7 +24,7 @@ All integers big-endian (the console's byte order). See docs/PACK_FORMAT.md.
     names, payloads (textures aligned to 4096, others to 16)
 
 Texture payload:
-      u8 format (1 DXT1, 2 DXT5, 3 ARGB8), u8 levels, u16 flags
+      u8 format (1 DXT1, 2 DXT5, 3 ARGB8, 4 BC4), u8 levels, u16 flags
                                      (bit 0 TEX_FLAG_DATA: not colour (MSDF
                                      glyphs): sample as is, never premultiply)
       u16 width, u16 height          stored size

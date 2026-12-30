@@ -21,11 +21,17 @@ namespace spire {
 
 class Control;
 class SceneLibrary;
+class CanvasItem;
 
 class GameOverScreen : public RunScreen, public FrameListener {
 public:
     explicit GameOverScreen(SceneLibrary* lib);
     void set_background(Node* room) { background_ = room; }
+    /* Once in the tree: the run's characters over the backstop
+     * (MoveCreaturesToDifferentLayerAndDisableUi). fight: the room's
+     * screen, or NULL; else room's player falls (the merchant's, the rest
+     * site's), or one falls in the middle. */
+    void lift_creatures(class CombatScreen* fight, RunScreen* room);
     virtual Node* build(const Json& decision, std::string* error);
     /* A on Continue / Main Menu; never a command for the logic. */
     virtual std::string input(const PadState& pad);
@@ -38,6 +44,7 @@ public:
 private:
     enum Phase { INTRO, TITLE, SUMMARY };
     void enable_button(Control* b, bool from_below);
+    static void play_once(Node* n, const char* name);
     void animate_quote(float delay);
     void start_score_bar();
     void set_score_text(float value);
@@ -46,6 +53,9 @@ private:
     Node* background_;
     Json decision_;
     Control* backstop_;
+    Control* black_; /* %FullBlackBackstop (an event's) */
+    std::vector<CanvasItem*> fallen_; /* the characters made for the screen */
+    bool wipe_started_;
     Control* ui_;
     Control* banner_;
     Control* quote_;

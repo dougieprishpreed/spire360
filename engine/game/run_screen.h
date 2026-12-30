@@ -32,7 +32,7 @@ class Control;
 
 class RunScreen {
 public:
-    RunScreen() : shake_target_(NULL) {}
+    RunScreen() : shake_target_(NULL), player_node_(NULL) {}
     virtual ~RunScreen() {}
     /* A new node tree for the decision (the caller owns it); NULL on error.
      * The screen object outlives the tree (it may drive its animations). */
@@ -52,9 +52,13 @@ public:
      * container, NMerchantRoom, NRestSiteRoom, NTreasureRoom); NULL for
      * none. Set by build. */
     Control* shake_target() const { return shake_target_; }
+    /* The room's player (NMerchantCharacter, NRestSiteCharacter), for the
+     * game over screen; NULL for none. Set by build. */
+    Node* player_node() const { return player_node_; }
 
 protected:
     Control* shake_target_;
+    Node* player_node_;
 };
 
 } /* namespace spire */

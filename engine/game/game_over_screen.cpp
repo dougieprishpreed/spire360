@@ -1,4 +1,5 @@
 #include "game_over_screen.h"
+#include "combat_screen.h"
 #include "room_cues.h"
 #include "loc.h"
 
@@ -6,6 +7,7 @@
 #include "../scene/node.h"
 #include "../scene/rich_text.h"
 #include "../scene/scene.h"
+#include "../scene/spine_sprite.h"
 #include "../scene/text_nodes.h"
 
 
@@ -13,7 +15,7 @@ namespace spire {
 
 /* NGameOverScreen.AnimateIn: the backstop's transition (threshold 0 -> 1,
  * 1.5 s; its material's alpha 0.9), then the banner and the Ui (0.25 s). */
-static const float BACKSTOP_TIME = 1.5f, UI_FADE = 0.25f, BACKSTOP_ALPHA = 0.9f;
+static const float BACKSTOP_TIME = 1.5f, UI_FADE = 0.25f, EVENT_BLACK = 0.2f;
 
 static Control* as_control(Node* n) { return n && n->is_control() ? (Control*)n : NULL; }
 
@@ -32,7 +34,7 @@ static std::string random_loc(const char* table, const char* prefix, bool two_di
 }
 
 GameOverScreen::GameOverScreen(SceneLibrary* lib)
-    : lib_(lib), background_(NULL), backstop_(NULL), ui_(NULL), banner_(NULL), quote_(NULL), victory_(NULL),
+    : lib_(lib), background_(NULL), backstop_(NULL), black_(NULL), wipe_started_(false), ui_(NULL), banner_(NULL), quote_(NULL), victory_(NULL),
       summary_backstop_(NULL), summary_(NULL), continue_(NULL), main_menu_(NULL), phase_(INTRO), t_(0), step_(0), lines_started_(0),
       continue_on_(false), menu_on_(false), done_(false), bar_(NULL), bar_fg_(NULL), bar_score_(0), bar_threshold_(0),
       bar_t_(0), bar_step_(0), badges_started_(0), discoveries_started_(0),
@@ -75,12 +77,19 @@ Node* GameOverScreen::build(const Json& d, std::string* error) {
     for (int k = 0; k < 5; ++k) hide(screen->find_unique(disc[k]));
     if (Control* dh = ctl(screen, "DiscoveryHeader")) dh->modulate.a = 0;
 
-    /* The backstop's wipe (texture_transition.gdshader) as a fade. */
+    /* The backstop breaks in by its material (texture_transition.gdshader
+     * over game_over_transition.png), its threshold from 0 to 1. */
     backstop_ = ctl(screen, "Backstop");
     if (backstop_) {
-        backstop_->material = NULL;
-        backstop_->modulate.a = 0;
-        tweens_.tween(&backstop_->modulate.a, BACKSTOP_ALPHA, BACKSTOP_TIME, TRANS_SINE, EASE_IN_OUT);
+        backstop_->shader_params["threshold"] = 0;
+    }
+    /* NEventRoom: black first */
+    if (d["context"]["room_type"].str() == "Event") {
+        black_ = ctl(screen, "FullBlackBackstop");
+        if (black_) {
+            black_->visible = true;
+            black_->modulate.a = 0;
+        }
     }
     ui_ = ctl(screen, "Ui");
     if (ui_) ui_->modulate = Color(1, 1, 1, 0);
@@ -315,10 +324,65 @@ std::string GameOverScreen::input(const PadState& pad) {
     return std::string();
 }
 
+void GameOverScreen::lift_creatures(CombatScreen* fight, RunScreen* room) {
+    Control* box = screen_ ? ctl(screen_, "CreatureContainer") : NULL;
+    if (!box) return;
+    if (fight) {
+        hide(black_); /* no NEventRoom: the event's fight */
+        black_ = NULL;
+        fight->lift_creatures(box);
+        return;
+    }
+    const std::string& where = decision_["context"]["room_type"].str();
+    Node* who = room ? room->player_node() : NULL;
+    if (who && where == "Shop") {
+        /* NMerchantCharacter.PlayAnimation("die") */
+        play_once(who, "die");
+        reparent(who, box);
+        return;
+    }
+    std::string character = lower(decision_["player"]["character"].is_string() ? decision_["player"]["character"].str() : "ironclad");
+    Node* v = instance(lib_, "scenes/creature_visuals/" + character + ".tscn");
+    if (!v || !v->is_node2d()) {
+        delete v;
+        return;
+    }
+    Node2D* body = (Node2D*)v;
+    box->add_child(v);
+    play_once(v, "die");
+    if (who && who->is_node2d() && where == "RestSite") {
+        Node2D* at = (Node2D*)who;
+        body->position = at->global_transform().origin;
+        body->scale = at->scale;
+        body->position.x += body->scale.x < 0 ? -100.0f : 100.0f;
+        body->position.y += body->scale.y < 0 ? -100.0f : 100.0f;
+        at->visible = false;
+    } else {
+        body->position = Vec2(960, 540 + 200);
+    }
+    if (black_) {
+        body->modulate.a = 0;
+        fallen_.push_back(body);
+    }
+}
+
+/* Every skeleton under n plays name once. */
+void GameOverScreen::play_once(Node* n, const char* name) {
+    if (n->type == "SpineSprite") ((SpineSprite*)n)->set_animation(name, false, 0);
+    for (size_t i = 0; i < n->children.size(); ++i) play_once(n->children[i], name);
+}
+
 void GameOverScreen::frame(double dt) {
     tweens_.update(dt);
     t_ += dt;
-    if (phase_ == INTRO && t_ >= BACKSTOP_TIME) {
+    float black = black_ ? EVENT_BLACK : 0.0f;
+    if (!wipe_started_) {
+        wipe_started_ = true;
+        if (black_) tweens_.tween(&black_->modulate.a, 1.0f, EVENT_BLACK);
+        for (size_t i = 0; i < fallen_.size(); ++i) tweens_.tween(&fallen_[i]->modulate.a, 1.0f, EVENT_BLACK);
+        if (backstop_) tweens_.tween(&backstop_->shader_params["threshold"], 1.0f, BACKSTOP_TIME, TRANS_SINE, EASE_IN_OUT, black);
+    }
+    if (phase_ == INTRO && t_ >= BACKSTOP_TIME + black) {
         /* NCommonBanner.AnimateIn and the Ui's fade; then the quote and
          * Continue. */
         phase_ = TITLE;

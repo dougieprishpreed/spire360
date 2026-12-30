@@ -136,7 +136,8 @@ Canvas::TextureStats Canvas::take_texture_stats() {
  * levels in 4 KB pages (the D3D9 renderer's count on the console). */
 static size_t console_texture_bytes(const TextureData& d) {
     size_t total = 0;
-    bool block = d.format == TEX_DXT1 || d.format == TEX_DXT5;
+    int bb = tex_block_bytes(d.format);
+    bool block = bb != 0;
     int levels = d.levels.empty() ? 0 : 1; /* the console uploads the base level only */
     for (int lv = 0; lv < levels; ++lv) {
         int w = d.width >> lv, h = d.height >> lv;
@@ -144,7 +145,7 @@ static size_t console_texture_bytes(const TextureData& d) {
         if (h < 1) h = 1;
         size_t bx = block ? (size_t)(w + 3) / 4 : (size_t)w, by = block ? (size_t)(h + 3) / 4 : (size_t)h;
         size_t bytes = ((bx + 31) & ~(size_t)31) * ((by + 31) & ~(size_t)31) *
-                       (size_t)(block ? (d.format == TEX_DXT1 ? 8 : 16) : 4);
+                       (size_t)(block ? bb : 4);
         total += (bytes + 4095) & ~(size_t)4095;
     }
     return total;

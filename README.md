@@ -17,7 +17,8 @@ sound and text are converted from your copy's files.
 ## Status
 
 **Fully playable** on an Xbox 360 that runs homebrew, with a controller: whole runs from the main menu to the last
-boss, with the game's music and sound, saves, and Save and Quit. Seeded runs play out exactly as on PC.
+boss, with the game's music and sound, saves, and Save and Quit. Seeded runs play out exactly as on PC. All of the
+game's languages are there, in the settings' language list.
 
 Expect some bugs in the game's logic or its screens. Please report them in
 [Issues](../../issues), with the two logs and a screenshot (see [Reporting a bug](#reporting-a-bug)). Not done yet:

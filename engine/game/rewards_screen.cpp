@@ -73,12 +73,8 @@ Node* RewardsScreen::build(const Json& d, std::string* error) {
     }
     const Json& rewards = d["rewards"];
     bool complete = rewards.size() == 0;
-    /* The overlays' shared backstop (its colour is in run.tscn, not in the
-     * bundles); hidden once a fight's rewards are all taken. */
-    ColorRect* back = (ColorRect*)SceneLibrary::create_node("ColorRect");
-    back->name = "OverlayBackstop";
-    back->anchor[SIDE_RIGHT] = back->anchor[SIDE_BOTTOM] = 1;
-    back->color = Color(0, 0, 0, 0.7f);
+    /* UseSharedBackstop; hidden once a fight's rewards are all taken. */
+    ColorRect* back = overlay_backstop(false);
     root->add_child(back);
     if (complete) back->modulate.a = 0;
     else if (animate_in_) tweens_.tween_from(&back->modulate.a, 0.0f, 1.0f, 0.5f, TRANS_CUBIC, EASE_OUT);

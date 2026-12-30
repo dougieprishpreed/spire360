@@ -30,8 +30,13 @@ public:
     /* The offer's card holders (NGridCardHolder), in order */
     Control* holder(size_t i) const { return i < holders_.size() ? holders_[i] : NULL; }
 
+    /* The same screen with new cards (Reroll: RefreshOptions only): no
+     * banner or button entrance. Set before build. */
+    void set_again(bool again) { again_ = again; }
+
 private:
     void focus(int i);
+    void slide_y(Control* c, float dy, float seconds);
     SceneLibrary* lib_;
     Node* background_;
     Json decision_;
@@ -43,6 +48,8 @@ private:
     bool can_skip_;
     int alternative_; /* the alternative RB chooses (Reroll, Sacrifice), -1: none */
     TweenSet tweens_;
+    double open_t_; /* since it opened (SetClickable) */
+    bool again_;
     class InspectCardScreen* inspect_; /* InspectCard (Y) */
     Node* inspect_node_;
 

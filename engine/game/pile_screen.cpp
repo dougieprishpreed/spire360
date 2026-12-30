@@ -59,10 +59,7 @@ Node* PileScreen::build(const Json& msg, std::string* error) {
     }
     if (deck_ || simple_) {
         /* the shared backstop (NCapstoneContainer's) */
-        ColorRect* back = (ColorRect*)SceneLibrary::create_node("ColorRect");
-        back->name = "OverlayBackstop";
-        back->anchor[SIDE_RIGHT] = back->anchor[SIDE_BOTTOM] = 1;
-        back->color = Color(0, 0, 0, 0.7f);
+        ColorRect* back = overlay_backstop(true);
         root->add_child(back);
     } else {
         /* _background fades in to screenBackdrop over a second */

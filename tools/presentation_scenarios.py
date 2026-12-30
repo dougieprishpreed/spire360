@@ -68,6 +68,12 @@ spire_play --replay-run (frame captures) and spire_check replay.
             (CardCmd.AutoPlay)
   claws     Claws: the transform selection's cards each with the Maul it
             becomes (transform_preview), six picked
+  effects   a fight's plain effects: Defend, Bash's Vulnerable, Inflame's
+            Strength, Weak, a blocked and an unblocked enemy turn, the kill
+            and the card rewards
+  boss_reward  a boss's card reward (three rares: the gold glow)
+  fallen_shop / fallen_rest / fallen_event  a run given up in each room: the
+            game over screen's character
 
 Each writes OUT/scenario/<name>.jsonl and .log (content_coverage's Runner).
 """
@@ -125,6 +131,50 @@ def main():
             state = play(case, lg, state, card)
         end_turns(case, lg, state, 1)
         run.finish(case, lg)
+    if not only or "effects" in only:
+        case, lg, state = fight("effects", "SHRINKER_BEETLE_WEAK")
+        for card in ("DEFEND_IRONCLAD", "BASH", "INFLAME", "NEUTRALIZE", "IMPERVIOUS"):
+            state = play(case, lg, state, card)
+        state = end_turns(case, lg, state, 2)
+        for _ in range(4):
+            if state.get("decision") == "combat_play":
+                state = play(case, lg, state, "BLUDGEON")
+        for r in state.get("rewards") or []:
+            if "card" in str(r.get("type", "")).lower():
+                state = run.step(case, lg, {"cmd": "action", "action": "take_reward", "args": {"reward_index": r["index"]}})
+                break
+        case.notes.append(f"ends at {state.get('decision')}")
+        run.finish(case, lg)
+    if not only or "boss_reward" in only:
+        case, lg, state = fight("boss_reward", "VANTOM_BOSS")
+        run.step(case, lg, {"cmd": "set_player", "enemy_hp": 1})
+        state = run.step(case, lg, {"cmd": "get_state"})
+        state = run.play_until(case, lg, state, lambda s: s.get("decision") in ("rewards", "card_reward"), 40)
+        for r in state.get("rewards") or []:
+            if r.get("type") == "card":
+                state = run.step(case, lg, {"cmd": "action", "action": "take_reward", "args": {"reward_index": r["index"]}})
+                break
+        case.notes.append(f"ends at {state.get('decision')} {[c.get('rarity') for c in state.get('cards') or []]}")
+        run.finish(case, lg)
+    for room in ("shop", "rest_site", "event"):
+        name = {"shop": "fallen_shop", "rest_site": "fallen_rest", "event": "fallen_event"}[room]
+        if not only or name in only:
+            case = cc.Case("scenario", name)
+            data = os.path.join(a.work, "scenario", name + "_data")
+            shutil.rmtree(data, ignore_errors=True)
+            shutil.copytree(a.data, data, ignore=shutil.ignore_patterns("user"))
+            lg = cc.Logic(a.cmd, data, os.path.join(a.work, "scenario", name + ".jsonl"))
+            run.step(case, lg, {"cmd": "select_profile", "profile": 1})
+            run.step(case, lg, {"cmd": "start_game_run", "character": "Ironclad", "ascension": 0, "seed": name})
+            cmd = {"cmd": "enter_room", "type": room}
+            if room == "event":
+                cmd["event"] = "THIS_OR_THAT"
+            state = run.step(case, lg, cmd)
+            state = run.step(case, lg, {"cmd": "give_up"})
+            if state.get("decision") != "game_over":
+                case.status = "error"
+                case.notes.append(f"gave up: {state.get('decision')}")
+            run.finish(case, lg)
     if not only or "infested" in only:
         case, lg, state = fight("infested", "PHROG_PARASITE_ELITE", "elite")
         for _ in range(6):

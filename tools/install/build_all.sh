@@ -75,10 +75,8 @@ fi
 [ "$JOBS" -ge 1 ] || JOBS=1
 
 # The languages whose characters the fonts get (the settings' language
-# picker offers these): every one the game has but Chinese, Japanese and
-# Korean, whose thousands of glyphs would take 100-220 MB each of the
-# console's memory (the twelve here take 81 MB of font pages in all)
-LANGUAGES="eng,deu,esp,fra,ind,ita,pol,ptb,rus,spa,tha,tur"
+# picker offers these): every one the game has
+LANGUAGES="eng,deu,esp,fra,ind,ita,jpn,kor,pol,ptb,rus,spa,tha,tur,zhs,zht"
 
 SRC="$HOME_DIR/src"           # xsdk, vulkan4xenon, glslang-xenon
 TC="$HOME_DIR/toolchain"      # xsdk's GCC (and glslang beside it)

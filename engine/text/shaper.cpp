@@ -45,6 +45,34 @@ static bool is_cjk(u32 c) {
            (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x2FFFF);
 }
 
+static bool in_list(u32 c, const u16* list) {
+    for (; *list; ++list)
+        if (*list == c) return true;
+    return false;
+}
+
+/* UAX #14 as ICU's line rules apply it to East Asian text: no line starts
+ * with closing punctuation, a full stop or comma, an exclamation or question
+ * mark, a small kana or a prolonged sound mark (CL, CP, EX, NS, IS, PO; CJ as
+ * NS: the default, strict rules). */
+static bool no_line_start(u32 c) {
+    static const u16 LIST[] = {
+        0x21, 0x29, 0x2C, 0x2E, 0x2F, 0x3A, 0x3B, 0x3F, 0x5D, 0x7D, 0x25, 0xB0, 0x2019, 0x201D, 0x2024, 0x2025, 0x2026,
+        0x2030, 0x203C, 0x2047, 0x2048, 0x2049, 0x3000, 0x3001, 0x3002, 0x3005, 0x3009, 0x300B, 0x300D, 0x300F, 0x3011, 0x3015,
+        0x3017, 0x3019, 0x301B, 0x301C, 0x301E, 0x301F, 0x303B, 0x303C, 0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083,
+        0x3085, 0x3087, 0x308E, 0x3095, 0x3096, 0x309B, 0x309C, 0x309D, 0x309E, 0x30A0, 0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9,
+        0x30C3, 0x30E3, 0x30E5, 0x30E7, 0x30EE, 0x30F5, 0x30F6, 0x30FB, 0x30FC, 0x30FD, 0x30FE, 0xFF01, 0xFF05, 0xFF09, 0xFF0C,
+        0xFF0E, 0xFF1A, 0xFF1B, 0xFF1F, 0xFF3D, 0xFF5D, 0xFF60, 0xFF61, 0xFF63, 0xFF64, 0xFF65, 0 };
+    return in_list(c, LIST);
+}
+
+/* ... and none ends with an opening bracket or quote (OP, PR). */
+static bool no_line_end(u32 c) {
+    static const u16 LIST[] = { 0x28, 0x5B, 0x7B, 0x24, 0x2B, 0x2018, 0x201C, 0x3008, 0x300A, 0x300C, 0x300E, 0x3010, 0x3014,
+                                0x3016, 0x3018, 0x301A, 0x301D, 0xFF04, 0xFF08, 0xFF3B, 0xFF5B, 0xFF5F, 0xFF62, 0 };
+    return in_list(c, LIST);
+}
+
 static bool is_alnum_cp(u32 c) {
     return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
            (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7) || (c >= 0x370 && c <= 0x52F);
@@ -222,7 +250,10 @@ void shape_finish(const std::vector<u32>& text, ShapedText& out) {
         } else if (c == 0x2014 && nx) {
             brk[i + 1] = 1;
             if (i > out.start) brk[i] = brk[i] ? brk[i] : 1;
-        } else if (is_cjk(c) && nx && i + 1 < n) {
+        } else if (nx && i + 1 < n && (is_cjk(c) || is_cjk(nx)) && !is_whitespace_cp(nx) && !no_line_start(nx) &&
+                   !no_line_end(c)) {
+            /* around an ideograph, a kana or a syllable, a number or a Latin
+             * word beside it too */
             brk[i + 1] = 1;
         }
         if (nx == 0xFFFC && i + 1 < n) brk[i + 1] = brk[i + 1] ? brk[i + 1] : 1; /* LB20: break before objects */

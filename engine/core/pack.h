@@ -10,7 +10,12 @@
 namespace spire {
 
 enum PackEntryType { PACK_TEXTURE = 1, PACK_BLOB = 2, PACK_SCENE = 3, PACK_FONT = 4, PACK_AUDIO = 5, PACK_SPINE = 6 };
-enum TexFormat { TEX_DXT1 = 1, TEX_DXT5 = 2, TEX_ARGB8 = 3 };
+/* TEX_BC4: one channel, read as (r, r, r, r): the East Asian fonts' pages */
+enum TexFormat { TEX_DXT1 = 1, TEX_DXT5 = 2, TEX_ARGB8 = 3, TEX_BC4 = 4 };
+/* bytes of a 4x4 block; 0: not a block format */
+inline int tex_block_bytes(int format) {
+    return format == TEX_DXT5 ? 16 : format == TEX_DXT1 || format == TEX_BC4 ? 8 : 0;
+}
 
 struct PackEntry {
     u64 hash;

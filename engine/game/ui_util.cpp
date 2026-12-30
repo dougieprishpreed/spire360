@@ -7,6 +7,7 @@
 #include "../scene/rich_text.h"
 #include "../scene/scene.h"
 #include "../scene/text_nodes.h"
+#include "../scene/tween.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -487,6 +488,54 @@ Control* full_rect_control(const char* name) {
     for (int i = 0; i < 4; ++i) c->offset[i] = 0;
     c->mouse_filter = 2;
     return c;
+}
+
+namespace {
+bool g_overlay_was_open = false;
+class BackstopFade : public ScriptBehavior {
+public:
+    BackstopFade() : t_(0) {}
+    virtual void process(Node* n, double dt) {
+        if (t_ >= 0.5) return;
+        t_ += dt;
+        ((CanvasItem*)n)->modulate.a = tween_interpolate(TRANS_CUBIC, EASE_OUT, clampf((float)(t_ / 0.5), 0, 1), 0, 1, 1);
+    }
+
+private:
+    double t_;
+};
+} /* namespace */
+
+void set_overlay_was_open(bool open) { g_overlay_was_open = open; }
+bool overlay_was_open() { return g_overlay_was_open; }
+
+ColorRect* overlay_backstop(bool fade) {
+    ColorRect* back = (ColorRect*)SceneLibrary::create_node("ColorRect");
+    back->name = "OverlayBackstop";
+    back->anchor[SIDE_RIGHT] = back->anchor[SIDE_BOTTOM] = 1;
+    back->color = Color(0, 0, 0, 0.85f);
+    if (fade) {
+        back->modulate.a = 0;
+        back->behavior = new BackstopFade();
+    }
+    return back;
+}
+
+void reparent(Node* n, Node* to) {
+    if (!n || !to || !n->is_node2d()) return;
+    Node2D* c = (Node2D*)n;
+    Xform2D t = c->global_transform();
+    if (to->is_canvas_item()) t = ((CanvasItem*)to)->global_transform().affine_inverse() * t;
+    if (n->parent) n->parent->remove_child(n);
+    n->owner = NULL;
+    /* Node2D's decomposition (Transform2D.get_rotation, get_scale, get_skew) */
+    float sx = sqrtf(t.x.x * t.x.x + t.x.y * t.x.y), sy = sqrtf(t.y.x * t.y.x + t.y.y * t.y.y);
+    float sign = t.x.x * t.y.y - t.x.y * t.y.x < 0 ? -1.0f : 1.0f;
+    c->position = t.origin;
+    c->rotation = atan2f(t.x.y, t.x.x);
+    c->scale = Vec2(sx, sy * sign);
+    c->skew = atan2f(-t.y.x * sign, t.y.y * sign) - c->rotation;
+    to->add_child(n);
 }
 
 Node* overlay_behind(Node* background) {

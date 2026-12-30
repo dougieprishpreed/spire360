@@ -78,7 +78,11 @@ public:
     /* After the setting changed (NGame.PhobiaModeToggled). */
     void update_phobia_mode();
     void update_decision(const Json& decision, bool finishing = false);
-    void show_aftermath(const Json& player);
+    void show_aftermath(const Json& player, bool lost = false);
+    /* NGameOverScreen.MoveCreaturesToDifferentLayerAndDisableUi: every
+     * creature's visuals under box (above the screen's backstop), its
+     * intents, bars and powers out. */
+    void lift_creatures(Node* box);
     Node* root_node() const { return root_; }
     /* The controller's focused card in the hand (-1: the middle one); set
      * before build, or after it to move the focus (relays the hand). */

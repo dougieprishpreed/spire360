@@ -338,8 +338,13 @@ Node* ShopScreen::build(const Json& d, std::string* error) {
     Node* box = room->find_unique("CharacterContainer");
     Node* who = instance(lib_, fake_ ? "scenes/creature_visuals/" + character + ".tscn"
                                      : "scenes/merchant/characters/" + character + "_merchant.tscn");
-    if (box && who) box->add_child(who);
-    else delete who;
+    if (box && who) {
+        box->add_child(who);
+        player_node_ = who;
+    } else {
+        delete who;
+        who = NULL;
+    }
     play_idle_all(room);
     if (fake_ && who) {
         std::vector<Node*> stack(1, who);

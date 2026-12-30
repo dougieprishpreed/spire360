@@ -43,12 +43,16 @@ bool FontFace::load(const Pack& pack, const std::string& n, std::string* error) 
     underline_position = j["underline_position"].f();
     underline_thickness = j["underline_thickness"].f();
     const Json& pg = j["pages"];
+    const Json& sizes = j["page_sizes"]; /* not in older packs */
     for (size_t i = 0; i < pg.size(); ++i) {
         ImageTextureRes* t = new ImageTextureRes();
         t->path = pg[i].str();
         std::vector<u8> head;
         int w = 0, h = 0, ow = 0, oh = 0;
-        if (pack.read_head(pack.find(t->path.c_str()), 12, head)) Pack::parse_texture_size(head, &w, &h, &ow, &oh);
+        if (sizes[i].size() == 2) {
+            ow = sizes[i][(size_t)0].i();
+            oh = sizes[i][1].i();
+        } else if (pack.read_head(pack.find(t->path.c_str()), 12, head)) Pack::parse_texture_size(head, &w, &h, &ow, &oh);
         t->size_ = Vec2((float)ow, (float)oh);
         pages.push_back(t);
     }

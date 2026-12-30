@@ -637,6 +637,8 @@ def cmd_build(a):
             by_lang = None if chars is None else {
                 lang: fontconv.charset(src, files, {lang}) for lang in a.languages.split(",")}
 
+            ranks = _font_ranks(src, files, set(a.languages.split(",")) if a.languages != "all" else all_langs)
+
             def font_chars(p):
                 return fontconv.font_chars(p, chars, set(a.languages.split(",")), all_langs, by_lang)
 
@@ -650,7 +652,7 @@ def cmd_build(a):
                     p = futs[fut]
                     try:
                         info, pages = fut.result()
-                        for name, type_, payload in fontconv.payloads(p, info, pages):
+                        for name, type_, payload in fontconv.payloads(p, info, pages, ranks.get(fontconv.font_language(p))):
                             add(name, type_, payload, {"font": info.get("name"), "style": info.get("style"),
                                                        "glyphs": len(info["glyphs"])} if type_ == s3p.TYPE_FONT else
                                 {"font_page": p})
@@ -754,6 +756,11 @@ def cmd_respine(a):
     print(f"{len(names)} entries, {redone} skeletons converted again -> {a.pack_out}")
 
 
+def _font_ranks(src, files, langs):
+    """{language: its characters' ranks} of the East Asian languages chosen."""
+    return {lang: fontconv.char_ranks(src, files, lang) for lang in fontconv.EAST_ASIAN if lang in langs}
+
+
 def cmd_refont(a):
     """A copy of a built pack with its fonts exported again for other
     languages (--languages): every other entry is copied as it is."""
@@ -771,6 +778,7 @@ def cmd_refont(a):
     all_langs = {f.split("/")[1] for f in files if f.startswith("localization/") and f.count("/") >= 2}
     by_lang = None if chars is None else {lang: fontconv.charset(src, files, {lang}) for lang in langs}
     print(f"{len(fonts)} fonts, {len(chars) if chars else 'all'} characters for {a.languages}", flush=True)
+    ranks = _font_ranks(src, files, all_langs if chars is None else langs)
     names = sorted(old.entries, key=lambda n: old.entries[n][1])  # payload order
     sizes = {}
     import concurrent.futures
@@ -792,7 +800,7 @@ def cmd_refont(a):
                 p = futs[fut]
                 info, pgs = fut.result()
                 total = 0
-                for name, type_, payload in fontconv.payloads(p, info, pgs):
+                for name, type_, payload in fontconv.payloads(p, info, pgs, ranks.get(fontconv.font_language(p))):
                     w.add(name, type_, payload)
                     total += len(payload)
                 sizes[p] = total

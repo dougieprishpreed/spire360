@@ -91,6 +91,16 @@ Control* full_rect_control(const char* name);
  * focused hand card, a played card) is drawn over the overlay, which the
  * game keeps on a canvas layer above the room. */
 Node* overlay_behind(Node* background);
+/* NOverlayStack's shared backstop (run.tscn OverlayBackstop, black at
+ * 0.85; the capstones' is the same); fade: in over 0.5 s (ShowBackstop,
+ * the stack's first screen), else there at once. */
+class ColorRect* overlay_backstop(bool fade);
+/* Whether the screen being built replaces another of the stack's (the
+ * client says so before each build). */
+void set_overlay_was_open(bool open);
+bool overlay_was_open();
+/* Node.Reparent: under to (last), where it was on screen. */
+void reparent(Node* n, Node* to);
 /* An InspectPrompt (the card selection screens'): Y and "to inspect". */
 void setup_inspect_prompt(SceneLibrary* lib, Node* prompt);
 

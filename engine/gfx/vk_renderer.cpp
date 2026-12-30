@@ -926,6 +926,8 @@ bool Impl::make_view(VkTexture* t, VkFormat format) {
     vi.image = t->image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = format;
+    if (format == VK_FORMAT_BC4_UNORM_BLOCK) /* (r, r, r, r): the distance as median and alpha */
+        vi.components.r = vi.components.g = vi.components.b = vi.components.a = VK_COMPONENT_SWIZZLE_R;
     vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     vi.subresourceRange.levelCount = 1;
     vi.subresourceRange.layerCount = 1;
@@ -1566,6 +1568,7 @@ static VkFormat vk_format(int f) {
     switch (f) {
     case TEX_DXT1: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
     case TEX_DXT5: return VK_FORMAT_BC3_UNORM_BLOCK;
+    case TEX_BC4: return VK_FORMAT_BC4_UNORM_BLOCK; /* DXT5A */
     default: return VK_FORMAT_B8G8R8A8_UNORM; /* ARGB8: B, G, R, A bytes, as the pack holds them */
     }
 }
@@ -1578,9 +1581,9 @@ Texture* Impl::create_texture(const TextureData& d) {
     t->orig_width = d.orig_width;
     t->orig_height = d.orig_height;
     t->format = d.format;
-    bool block = d.format != TEX_ARGB8;
-    int rows = block ? (d.height + 3) / 4 : d.height;
-    int pitch = block ? ((d.width + 3) / 4) * (d.format == TEX_DXT1 ? 8 : 16) : d.width * 4;
+    int bb = tex_block_bytes(d.format);
+    int rows = bb ? (d.height + 3) / 4 : d.height;
+    int pitch = bb ? ((d.width + 3) / 4) * bb : d.width * 4;
     size_t bytes = (size_t)rows * (size_t)pitch;
     /* one level, as the XDK build (its packed mip tail held small ones
      * where the GPU did not read them) */

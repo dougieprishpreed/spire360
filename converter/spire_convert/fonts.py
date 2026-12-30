@@ -11,11 +11,17 @@ Pack entries per font (name = the font's res path, e.g. fonts/kreon_bold.ttf):
     <name>          type font: JSON (see font_export.gd), "pages" lists
                     the page textures
     <name>#page<N>  type texture: ARGB8, flag TEX_FLAG_DATA (MSDF data:
-                    filtered as is, never premultiplied)
+                    filtered as is, never premultiplied). The East Asian
+                    fonts' (EAST_ASIAN) are BC4: one distance channel, an
+                    eighth of the memory (single_channel)
 Godot's default theme font goes in as godot/OpenSans_SemiBold.ttf.
 
 Only the characters the chosen languages need are exported (charset()):
 the game's CJK fonts hold tens of thousands of glyphs, gigabytes as MSDF.
+Their 1,200-2,500 characters still take 50-100 MB a font as ARGB8 pages
+(6-13 MB as BC4), and a screen shows a few hundred of them: their pages are
+filled from the commonest character down (char_ranks), so most text comes
+from the first few pages, the only ones the console then holds.
 """
 import json
 import os
@@ -119,6 +125,32 @@ def languages_with_glyphs(chosen, all_langs):
     return sorted(lang for lang in chosen if lang in all_langs)
 
 
+# The languages of thousands of characters.
+EAST_ASIAN = ("jpn", "kor", "zhs", "zht")
+
+
+def font_language(font_path):
+    """The language folder a font is in (fonts/jpn/...), or None."""
+    parts = font_path.split("/")
+    return parts[1] if len(parts) > 2 else None
+
+
+def char_ranks(src, files, lang):
+    """{character: rank} of a language's text, the commonest 0."""
+    import collections
+    texts = []
+    for f in files:
+        if f.startswith(f"localization/{lang}/") and f.endswith(".json"):
+            try:
+                _strings(json.loads(src.read(f).decode("utf-8")), texts)
+            except Exception:  # noqa: BLE001
+                continue
+    count = collections.Counter()
+    for t in texts:
+        count.update(t)
+    return {c: i for i, (c, _) in enumerate(sorted(count.items(), key=lambda kv: (-kv[1], kv[0])))}
+
+
 def _strings(v, out):
     if isinstance(v, str):
         out.append(v)
@@ -190,11 +222,36 @@ def export(godot, fontdata_bytes, chars=None, timeout=1800):
 PAGE_SIZE = 512
 
 
-def repack(info, pages, page_size=PAGE_SIZE, border=1):
+# Glyphs a tier of repack's ranks: a page or so of East Asian ones.
+RANK_TIER = 48
+
+
+def glyph_ranks(info, ranks):
+    """char_ranks by glyph index (a character unseen in the text: last)."""
+    out = {}
+    for cp, glyph in info["cmap"]:
+        r = ranks.get(chr(int(cp)), len(ranks))
+        out[glyph] = min(out.get(glyph, r), r)
+    return out
+
+
+def single_channel(rgba):
+    """One distance channel of an MTSDF page, for BC4 (the text shaders'
+    median and alpha both read it): the median, which keeps the corners
+    sharp, near and inside the edge; the true distance (alpha) well outside,
+    where the outlines read it and the median can jump."""
+    r, g, b, a = (rgba[..., i].astype(np.int16) for i in range(4))
+    median = np.maximum(np.minimum(r, g), np.minimum(np.maximum(r, g), b))
+    v = np.where(median < 0.4 * 255, np.minimum(median, a), median).astype(np.uint8)
+    return np.repeat(v[..., None], 4, axis=2)
+
+
+def repack(info, pages, page_size=PAGE_SIZE, border=1, ranks=None):
     """Godot's glyph cache leaves most of each page empty (a dozen big MSDF
     glyphs on a 512 px page): the glyphs packed again in rows, each with a
     border of its own page's texels around its rect (bilinear filtering
     reads them), the uv rects moved with their sub-pixel offsets kept.
+    ranks (glyph_ranks): the commonest glyphs on the first pages.
     Returns (info, pages)."""
     import math
     boxes = []
@@ -205,7 +262,11 @@ def repack(info, pages, page_size=PAGE_SIZE, border=1):
         x0, y0 = int(math.floor(ux)) - border, int(math.floor(uy)) - border
         x1, y1 = int(math.ceil(ux + uw)) + border, int(math.ceil(uy + uh)) + border
         boxes.append((y1 - y0, x1 - x0, i, x0, y0))
-    boxes.sort(key=lambda b: (-b[0], -b[1]))
+    if ranks is None:
+        boxes.sort(key=lambda b: (-b[0], -b[1]))
+    else:
+        last = max(ranks.values(), default=0) + 1
+        boxes.sort(key=lambda b: (ranks.get(info["glyphs"][b[2]][0], last) // RANK_TIER, -b[0], -b[1]))
     out_pages = []
     glyphs = [list(g) for g in info["glyphs"]]
     cur = None
@@ -240,18 +301,25 @@ def repack(info, pages, page_size=PAGE_SIZE, border=1):
     return info, out_pages
 
 
-def payloads(name, info, pages):
+def payloads(name, info, pages, ranks=None):
     """[(pack name, type, payload)] for one exported font, its glyphs packed
-    again (repack)."""
-    info, pages = repack(info, pages)
+    again (repack); ranks (char_ranks): an East Asian font, by them and in
+    one channel."""
+    info, pages = repack(info, pages, ranks=None if ranks is None else glyph_ranks(info, ranks))
+    fmt = texture.FMT_ARGB8
+    if ranks is not None:
+        fmt = texture.FMT_BC4
+        pages = [single_channel(p) for p in pages]
     out = []
     page_names = []
     for i, rgba in enumerate(pages):
         h, w = rgba.shape[:2]
-        t = texture.ConsoleTexture(texture.FMT_ARGB8, w, h, w, h, [texture.encode(rgba, texture.FMT_ARGB8)])
+        t = texture.ConsoleTexture(fmt, w, h, w, h, [texture.encode(rgba, fmt)])
         pn = f"{name}#page{i}"
         page_names.append(pn)
         out.append((pn, s3p.TYPE_TEXTURE, s3p.texture_payload(t, flags=s3p.TEX_FLAG_DATA)))
-    meta = dict(info, pages=page_names)
+    # the pages' sizes too: the engine then reads no page's header (an East
+    # Asian font has a hundred)
+    meta = dict(info, pages=page_names, page_sizes=[[p.shape[1], p.shape[0]] for p in pages])
     out.append((name, s3p.TYPE_FONT, json.dumps(meta, separators=(",", ":")).encode("utf-8")))
     return out
