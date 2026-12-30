@@ -489,6 +489,25 @@ static void install_fault_handler() {
     ((SetHandler)set)(h, h);
 }
 
+/* The output back in the kernel's own mode, before anything opens the display. The kernel forgets a title's video mode
+ * when the title ends but leaves the output in it; a D3D title sets it back as its device starts (XAM's
+ * VideoModeInitialize calls VdSetDisplayMode). xsdk doesn't, so after a title that left another mode the display opened
+ * for the one the kernel reports and no vblank came: balatro360 hung so over HDMI at 480p and VGA at 1024x768
+ * (xenosworks/xsdk#22 found it; the call is balatro360's). The 0x40000000 flag stays as the output has it (register
+ * 0x1E4E's bit 0). */
+static void take_kernel_video_mode() {
+    volatile uint32_t* const regs = (volatile uint32_t*)0x7FC80000;
+    const uint32_t VIEWPORT_SIZE = 0x1961, MODE_FLAG = 0x1E4E;
+    const uint32_t before = regs[VIEWPORT_SIZE];
+    if (!before) return; /* no display controller */
+    const uint32_t flags = (regs[MODE_FLAG] & 1) ? 0x40000000u : 0u;
+    const uint32_t result = VdSetDisplayMode(flags);
+    const uint32_t after = regs[VIEWPORT_SIZE];
+    logf("display: VdSetDisplayMode(0x%08X) = 0x%08X, viewport %ux%u, %s %ux%u", (unsigned)flags, (unsigned)result,
+         (unsigned)(before >> 16), (unsigned)(before & 0xFFFF), before == after ? "unchanged at" : "now",
+         (unsigned)(after >> 16), (unsigned)(after & 0xFFFF));
+}
+
 /* Keep protocol latency separate from scene building and effect playback.
  * A rewards screen may be held until the killing blow has finished. */
 class TimedLogicLink : public SrtLink {
@@ -631,6 +650,7 @@ int main() {
     logf("spire360 starting (xSDK %s build)", RELEASE ? "release" : "development");
 #endif
     install_fault_handler();
+    take_kernel_video_mode();
 #ifdef XSDK_DISPLAY_HAS_INTERLACE_VARIANT
     /* game:\interlace.txt (both builds; clover360's test hook): how 1280x720 is scaled onto an interlaced output,
      * for trying the alternatives on a console (xsdk/display.h, xsdk_display_interlace_variant): one number, 0x22
